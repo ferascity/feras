@@ -3,6 +3,7 @@ const { MatchRepository } = require('./repository');
 const { INITIAL_FEN } = require('./match-runner');
 const { nextTranscriptHash, GENESIS_HASH } = require('./canonical');
 const { loadRosterFromPool } = require('./profiles');
+const { readStockRoster } = require('./stock-feed');
 const { nextGrandPrixNumber, pairingForIndex } = require('./pairing');
 
 function option(name) {
@@ -15,7 +16,9 @@ async function autoPairMatch({
   matchId = null,
   title = null,
   category = 'BENCHMARK',
-  countdownMinutes = 15,
+  arenaMode = 'AI',
+  chain = arenaMode === 'STOCKS' ? 'BASE' : 'SOLANA',
+  countdownMinutes = 5,
   whiteAgentId = null,
   blackAgentId = null,
   swapColors = false,
@@ -25,19 +28,21 @@ async function autoPairMatch({
   if (!databaseUrl) throw new Error('FERAS_DATABASE_URL is required');
   const repository = new MatchRepository(databaseUrl);
   try {
-    const existing = await repository.listMatches();
-    const roster = await loadRosterFromPool(repository.pool);
-    const nextNum = Math.max(nextGrandPrixNumber(existing), (await repository.maxGrandPrixNumber()) + 1);
-    const finalId = matchId || `gp-${String(nextNum).padStart(3, '0')}`;
-    const finalTitle = title || `Grand Prix Round ${nextNum}`;
-
-    // The rotation index follows the match number so the schedule keeps moving
-    // forward even when older rounds are purged or abandoned.
+    const existing = await repository.listMatches(undefined, 200, arenaMode);
+    const roster = arenaMode === 'STOCKS' ? readStockRoster() : await loadRosterFromPool(repository.pool);
+    const nextNum = arenaMode === 'STOCKS'
+      ? (await repository.maxStocksNumber()) + 1
+      : Math.max(nextGrandPrixNumber(existing), (await repository.maxGrandPrixNumber()) + 1);
+    const prefix = arenaMode === 'STOCKS' ? 'stocks' : 'gp';
+    const finalId = matchId || `${prefix}-${String(nextNum).padStart(3, '0')}`;
     const rotation = pairingForIndex(roster, nextNum - 1, { swapColors });
     let white = whiteAgentId ? roster.find((profile) => profile.id === whiteAgentId) : rotation.white;
     let black = blackAgentId ? roster.find((profile) => profile.id === blackAgentId) : rotation.black;
     if (!white || !black) throw new Error('Requested pairing references an unknown agent profile');
     if (white.id === black.id) throw new Error('A match needs two different agent profiles');
+
+    const finalTitle = title || (arenaMode === 'STOCKS' ? `${white.name} vs ${black.name}` : `Grand Prix Round ${nextNum}`);
+    const finalCategory = arenaMode === 'STOCKS' ? 'STOCKS' : category;
 
     white = { ...white, color: 'White' };
     black = { ...black, color: 'Black' };
@@ -48,7 +53,9 @@ async function autoPairMatch({
     await repository.createMatch({
       id: finalId,
       title: finalTitle,
-      category,
+      category: finalCategory,
+      arenaMode,
+      chain,
       whiteProfile: white,
       blackProfile: black,
       engineSettings: {
@@ -81,7 +88,7 @@ async function autoPairMatch({
 }
 
 async function main() {
-  const countdownMinutes = Number(option('countdown-mins') || option('lock-mins') || 15);
+  const countdownMinutes = Number(option('countdown-mins') || option('lock-mins') || 5);
   const result = await autoPairMatch({
     matchId: option('id'),
     title: option('title'),

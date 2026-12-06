@@ -13,6 +13,7 @@ COPY market-api ./market-api
 COPY backend ./backend
 COPY scripts ./scripts
 COPY config/agent-profiles.json ./config/agent-profiles.json
+COPY config/stock-profiles.json ./config/stock-profiles.json
 COPY config/devnet-markets.example.json ./config/devnet-markets.json
 
 ENV NODE_ENV=production

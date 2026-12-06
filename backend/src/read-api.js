@@ -1,10 +1,19 @@
 const { verifyTranscript } = require('./canonical');
 
 function agent(profile, color, matchId) {
+  const provider = profile.engine?.provider || 'stockfish';
+  const isLlm = provider !== 'stockfish';
   return {
-    id: profile.id, name: profile.name, handle: profile.handle, badgeEmoji: color === 'White' ? 'W' : 'B', tier: 'ENGINE', status: 'IN_MATCH',
-    stats: { elo: 0, peakElo: 0, totalMatches: 0, wins: 0, losses: 0, draws: 0, winRate: 0, avgMoveTimeSec: 0, aggressionScore: 0, accuracyPercent: 0, favoredOpening: profile.opening?.name || 'Stockfish', eloHistory: [] },
-    architecture: { baseModel: profile.engine?.name || 'Stockfish', parameters: `Skill ${profile.engine?.skillLevel ?? 'unknown'}`, contextWindow: 'N/A', searchAlgorithm: 'UCI', evalDepth: 0, author: 'Feras' },
+    id: profile.id, name: profile.name, handle: profile.handle, badgeEmoji: color === 'White' ? 'W' : 'B', tier: isLlm ? 'LLM' : 'ENGINE', status: 'IN_MATCH',
+    stats: { elo: 0, peakElo: 0, totalMatches: 0, wins: 0, losses: 0, draws: 0, winRate: 0, avgMoveTimeSec: 0, aggressionScore: 0, accuracyPercent: 0, favoredOpening: profile.opening?.name || (isLlm ? 'Custom Playbook' : 'Stockfish'), eloHistory: [] },
+    architecture: {
+      baseModel: profile.engine?.model || profile.engine?.name || 'Stockfish',
+      parameters: isLlm ? String(provider).toUpperCase() : `Skill ${profile.engine?.skillLevel ?? 'unknown'}`,
+      contextWindow: 'N/A',
+      searchAlgorithm: isLlm ? 'Playbook + Rules' : 'UCI',
+      evalDepth: 0,
+      author: 'Feras',
+    },
     currentMatchId: matchId, earningsSol: 0, totalVolumeUsdc: 0,
   };
 }
@@ -22,6 +31,9 @@ function serializeMoves(moves) {
     fen: move.fen,
     evalCentipawns: move.eval_centipawns,
     analysis: move.analysis || [],
+    reasoning: move.reasoning || null,
+    illegalAttempts: Number(move.illegal_attempts || 0),
+    stockSnapshot: move.stock_snapshot || null,
     timeSpentSec: Number(move.time_spent_ms) / 1000,
     captured: move.captured,
     promotion: move.promotion,
@@ -43,7 +55,10 @@ function serializeMatch(match, moves = null) {
   const status = match.status === 'SCHEDULED' ? 'UPCOMING' : match.status === 'COMPLETED' || match.status === 'ABORTED' ? 'COMPLETED' : 'LIVE';
   const moveList = Array.isArray(moves) ? moves : null;
   return {
-    id: match.id, title: match.title, category: match.category, status,
+    id: match.id, title: match.title, category: match.category,
+    arenaMode: match.arena_mode || 'AI',
+    chain: match.chain || 'SOLANA',
+    status,
     whiteAgent: agent(match.white_profile, 'White', match.id), blackAgent: agent(match.black_profile, 'Black', match.id),
     currentPly: match.current_ply,
     moveCount: moveList ? moveList.length : Number(match.current_ply || 0),
@@ -70,8 +85,8 @@ function serializeMatch(match, moves = null) {
 function createReadApi(repository) {
   return {
     repository,
-    async list(status, { limit = 200 } = {}) {
-      const matches = await repository.listMatches(status === 'LIVE' ? 'LIVE' : status === 'UPCOMING' ? 'SCHEDULED' : status === 'COMPLETED' ? 'COMPLETED' : undefined, limit);
+    async list(status, { limit = 200, arenaMode = null } = {}) {
+      const matches = await repository.listMatches(status === 'LIVE' ? 'LIVE' : status === 'UPCOMING' ? 'SCHEDULED' : status === 'COMPLETED' ? 'COMPLETED' : undefined, limit, arenaMode);
       // ABORTED rows are scheduler artifacts (a round that never got a market).
       // They have no moves and no on-chain market, so they are not listed.
       return matches.filter((match) => match.status !== 'ABORTED').map((match) => serializeMatch(match));
@@ -86,6 +101,7 @@ function createReadApi(repository) {
       return { matchId: id, storedTranscriptHash: match.transcript_hash, ...verifyTranscript(events, match.transcript_hash), events };
     },
     async ready() { await repository.ping(); return { status: 'ok', matchSource: 'postgres' }; },
+    async leaderboard() { return repository.getLeaderboard(); },
   };
 }
 

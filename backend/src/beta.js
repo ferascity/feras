@@ -42,6 +42,8 @@ const SWAP_REQUEST_TTL_MS = 10 * 60 * 1000;
 const DAILY_WINDOW = '24 hours';
 const DEFAULT_STARTER_SOL = 0.25;
 const DEFAULT_STARTER_USDC = 25;
+const AUTO_STARTER_CODE = 'AUTO-STARTER';
+const AUTO_STARTER_LABEL = 'Automatic New User Grant';
 const DEFAULT_SOL_TO_USDC_RATE = 150;
 const DEFAULT_SWAP_MIN_USDC = 5;
 const DEFAULT_SWAP_MAX_USDC = 100;
@@ -425,6 +427,186 @@ function createBetaService(options) {
         usdc: floatUsdc,
         sol: floatSol,
       },
+    };
+  }
+
+  async function autoGrant({ wallet }) {
+    if (!treasury) throw httpError(503, disabledReason || 'Beta credits are not enabled');
+    if (!wallet || wallet === '11111111111111111111111111111111') {
+      throw httpError(400, 'A valid user wallet address is required');
+    }
+
+    const walletKey = parsePublicKey(wallet, 'wallet');
+    const walletAddress = walletKey.toBase58();
+
+    // Fast path: this wallet already received (or is receiving) its grant.
+    const existing = await pool.query(
+      `SELECT status, tx_signature FROM beta_ledger
+        WHERE wallet = $1 AND kind = 'STARTER_GRANT' AND status <> 'FAILED'
+        LIMIT 1`,
+      [walletAddress],
+    );
+    if (existing.rowCount) {
+      const row = existing.rows[0];
+      return {
+        status: 'ALREADY_CLAIMED',
+        wallet: walletAddress,
+        signature: row.tx_signature || null,
+        explorerUrl: row.tx_signature
+          ? `https://explorer.solana.com/tx/${row.tx_signature}?cluster=devnet`
+          : null,
+      };
+    }
+
+    const client = await pool.connect();
+    let ledgerId = null;
+    const grantSol = limits.starterSol;
+    const grantUsdc = limits.starterUsdc;
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`feras_auto_grant:${walletAddress}`]);
+
+      const recheck = await client.query(
+        `SELECT status, tx_signature FROM beta_ledger
+          WHERE wallet = $1 AND kind = 'STARTER_GRANT' AND status <> 'FAILED'
+          LIMIT 1`,
+        [walletAddress],
+      );
+      if (recheck.rowCount) {
+        await client.query('ROLLBACK');
+        const row = recheck.rows[0];
+        return {
+          status: 'ALREADY_CLAIMED',
+          wallet: walletAddress,
+          signature: row.tx_signature || null,
+          explorerUrl: row.tx_signature
+            ? `https://explorer.solana.com/tx/${row.tx_signature}?cluster=devnet`
+            : null,
+        };
+      }
+
+      // Ensure the synthetic AUTO-STARTER invite row exists so foreign keys & admin Tester table work seamlessly.
+      await client.query(
+        `INSERT INTO beta_invites (code, label, max_claims, starter_sol, starter_usdc)
+         VALUES ($1, $2, 100000000, $3, $4)
+         ON CONFLICT (code) DO NOTHING`,
+        [AUTO_STARTER_CODE, AUTO_STARTER_LABEL, grantSol, grantUsdc],
+      );
+
+      const tester = (await client.query('SELECT * FROM beta_testers WHERE wallet = $1 FOR UPDATE', [walletAddress])).rows[0];
+      if (tester?.blocked) throw httpError(403, 'This wallet is not eligible for beta credits');
+      if (tester?.claimed_at) {
+        await client.query('ROLLBACK');
+        return { status: 'ALREADY_CLAIMED', wallet: walletAddress };
+      }
+
+      if (!tester) {
+        await client.query(
+          'INSERT INTO beta_testers (wallet, invite_code) VALUES ($1, $2)',
+          [walletAddress, AUTO_STARTER_CODE],
+        );
+      }
+
+      const inserted = await client.query(
+        `INSERT INTO beta_ledger
+           (wallet, kind, status, sol_lamports, usdc_base_units, usdc_mint, metadata)
+         VALUES ($1, 'STARTER_GRANT', 'PENDING', $2, $3, $4, $5)
+         RETURNING id`,
+        [
+          walletAddress,
+          solToLamports(grantSol),
+          usdcToBaseUnits(grantUsdc).toString(),
+          mintKey.toBase58(),
+          JSON.stringify({ inviteCode: AUTO_STARTER_CODE, auto: true }),
+        ],
+      );
+      ledgerId = inserted.rows[0].id;
+
+      await client.query('UPDATE beta_invites SET claim_count = claim_count + 1 WHERE code = $1', [AUTO_STARTER_CODE]);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    let txSignature;
+    try {
+      const solLamports = solToLamports(grantSol);
+      const usdcUnits = usdcToBaseUnits(grantUsdc);
+      const transaction = new Transaction();
+      transaction.feePayer = treasury.publicKey;
+
+      if (solLamports > 0) {
+        transaction.add(SystemProgram.transfer({
+          fromPubkey: treasury.publicKey,
+          toPubkey: walletKey,
+          lamports: solLamports,
+        }));
+      }
+
+      if (usdcUnits > 0n) {
+        const source = getAssociatedTokenAddressSync(mintKey, treasury.publicKey, true, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
+        const destination = getAssociatedTokenAddressSync(mintKey, walletKey, false, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
+        transaction.add(createAssociatedTokenAccountIdempotentInstruction(
+          treasury.publicKey,
+          destination,
+          walletKey,
+          mintKey,
+          TOKEN_PROGRAM_ID,
+          ASSOCIATED_TOKEN_PROGRAM_ID,
+        ));
+        transaction.add(createTransferCheckedInstruction(
+          source,
+          mintKey,
+          destination,
+          treasury.publicKey,
+          usdcUnits,
+          USDC_DECIMALS,
+          [],
+          TOKEN_PROGRAM_ID,
+        ));
+      }
+
+      const latest = await connection.getLatestBlockhash('confirmed');
+      transaction.recentBlockhash = latest.blockhash;
+      transaction.lastValidBlockHeight = latest.lastValidBlockHeight;
+      transaction.sign(treasury);
+
+      txSignature = await connection.sendRawTransaction(transaction.serialize(), {
+        skipPreflight: false,
+        preflightCommitment: 'confirmed',
+        maxRetries: 3,
+      });
+      const confirmation = await connection.confirmTransaction(
+        { signature: txSignature, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
+        'confirmed',
+      );
+      if (confirmation.value.err) throw new Error('The starter grant transaction failed on-chain');
+
+      await pool.query(
+        `UPDATE beta_ledger SET status = 'CONFIRMED', tx_signature = $2, confirmed_at = NOW() WHERE id = $1`,
+        [ledgerId, txSignature],
+      );
+      await pool.query('UPDATE beta_testers SET claimed_at = NOW(), last_seen_at = NOW() WHERE wallet = $1', [walletAddress]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await pool.query(
+        `UPDATE beta_ledger SET status = 'FAILED', error = $2, tx_signature = $3 WHERE id = $1`,
+        [ledgerId, message, txSignature ?? null],
+      ).catch(() => undefined);
+      await pool.query('UPDATE beta_invites SET claim_count = GREATEST(claim_count - 1, 0) WHERE code = $1', [AUTO_STARTER_CODE])
+        .catch(() => undefined);
+      throw httpError(502, `The starter grant could not be sent: ${message}`);
+    }
+
+    return {
+      status: 'CLAIMED',
+      wallet: walletAddress,
+      signature: txSignature,
+      explorerUrl: `https://explorer.solana.com/tx/${txSignature}?cluster=devnet`,
+      grant: { sol: grantSol, usdc: grantUsdc },
     };
   }
 
@@ -931,6 +1113,7 @@ function createBetaService(options) {
 
   return {
     status,
+    autoGrant,
     claim,
     prepareSwap,
     submitSwap,

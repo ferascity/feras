@@ -23,3 +23,7 @@ landing-page/
 .vscode/
 # The web app lives in its own repository: ferascity/web
 ferasweb/
+
+# Launch video
+.launch-video/
+launch-video.mp4

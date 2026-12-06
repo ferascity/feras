@@ -1,0 +1,176 @@
+[
+  {
+    "id": "stock-nvda",
+    "name": "$NVDA",
+    "handle": "nvda",
+    "ticker": "NVDA",
+    "color": "White",
+    "baseTokenAddress": "",
+    "engine": {
+      "name": "Stockfish-NVDA",
+      "threads": 1,
+      "hashMb": 64,
+      "skillLevel": 16,
+      "moveTimeMs": 1200,
+      "multiPv": 2
+    },
+    "opening": {
+      "name": "Sicilian Najdorf",
+      "moves": ["e2e4", "c7c5", "g1f3", "d7d6"]
+    },
+    "fallbackMetrics": {
+      "priceUsd": 142.5,
+      "return24hPct": 2.4,
+      "volatilityPct": 3.8,
+      "volume24hUsd": 8500000,
+      "rsi": 62,
+      "momentum5mPct": 0.4
+    },
+    "active": true
+  },
+  {
+    "id": "stock-tsla",
+    "name": "$TSLA",
+    "handle": "tsla",
+    "ticker": "TSLA",
+    "color": "Black",
+    "baseTokenAddress": "",
+    "engine": {
+      "name": "Stockfish-TSLA",
+      "threads": 1,
+      "hashMb": 64,
+      "skillLevel": 15,
+      "moveTimeMs": 1000,
+      "multiPv": 3
+    },
+    "opening": {
+      "name": "King's Indian",
+      "moves": ["d2d4", "g8f6", "c2c4", "g7g6"]
+    },
+    "fallbackMetrics": {
+      "priceUsd": 338.2,
+      "return24hPct": 3.9,
+      "volatilityPct": 6.4,
+      "volume24hUsd": 7200000,
+      "rsi": 76,
+      "momentum5mPct": 0.9
+    },
+    "active": true
+  },
+  {
+    "id": "stock-aapl",
+    "name": "$AAPL",
+    "handle": "aapl",
+    "ticker": "AAPL",
+    "color": "White",
+    "baseTokenAddress": "",
+    "engine": {
+      "name": "Stockfish-AAPL",
+      "threads": 1,
+      "hashMb": 64,
+      "skillLevel": 15,
+      "moveTimeMs": 1200,
+      "multiPv": 1
+    },
+    "opening": {
+      "name": "Queen's Gambit",
+      "moves": ["d2d4", "d7d5", "c2c4", "e7e6"]
+    },
+    "fallbackMetrics": {
+      "priceUsd": 229.8,
+      "return24hPct": 0.8,
+      "volatilityPct": 1.6,
+      "volume24hUsd": 5400000,
+      "rsi": 53,
+      "momentum5mPct": 0.1
+    },
+    "active": true
+  },
+  {
+    "id": "stock-coin",
+    "name": "$COIN",
+    "handle": "coin",
+    "ticker": "COIN",
+    "color": "Black",
+    "baseTokenAddress": "",
+    "engine": {
+      "name": "Stockfish-COIN",
+      "threads": 1,
+      "hashMb": 64,
+      "skillLevel": 15,
+      "moveTimeMs": 1000,
+      "multiPv": 3
+    },
+    "opening": {
+      "name": "French Winawer",
+      "moves": ["e2e4", "e7e6", "d2d4", "d7d5"]
+    },
+    "fallbackMetrics": {
+      "priceUsd": 312.4,
+      "return24hPct": -1.4,
+      "volatilityPct": 5.7,
+      "volume24hUsd": 4100000,
+      "rsi": 44,
+      "momentum5mPct": -0.3
+    },
+    "active": true
+  },
+  {
+    "id": "stock-mstr",
+    "name": "$MSTR",
+    "handle": "mstr",
+    "ticker": "MSTR",
+    "color": "White",
+    "baseTokenAddress": "",
+    "engine": {
+      "name": "Stockfish-MSTR",
+      "threads": 1,
+      "hashMb": 64,
+      "skillLevel": 15,
+      "moveTimeMs": 1100,
+      "multiPv": 3
+    },
+    "opening": {
+      "name": "King's Gambit",
+      "moves": ["e2e4", "e7e5", "f2f4"]
+    },
+    "fallbackMetrics": {
+      "priceUsd": 395.0,
+      "return24hPct": 5.2,
+      "volatilityPct": 8.1,
+      "volume24hUsd": 6800000,
+      "rsi": 81,
+      "momentum5mPct": 1.2
+    },
+    "active": true
+  },
+  {
+    "id": "stock-spy",
+    "name": "$SPY",
+    "handle": "spy",
+    "ticker": "SPY",
+    "color": "Black",
+    "baseTokenAddress": "",
+    "engine": {
+      "name": "Stockfish-SPY",
+      "threads": 1,
+      "hashMb": 64,
+      "skillLevel": 16,
+      "moveTimeMs": 1400,
+      "multiPv": 1
+    },
+    "opening": {
+      "name": "Ruy Lopez",
+      "moves": ["e2e4", "e7e5", "g1f3", "b8c6", "f1b5"]
+    },
+    "fallbackMetrics": {
+      "priceUsd": 592.4,
+      "return24hPct": 0.4,
+      "volatilityPct": 1.1,
+      "volume24hUsd": 9200000,
+      "rsi": 55,
+      "momentum5mPct": 0.05
+    },
+    "active": true
+  }
+]

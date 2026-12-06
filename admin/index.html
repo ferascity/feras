@@ -232,6 +232,118 @@
         box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
       }
 
+      .badge-pause {
+        background: var(--emerald-soft);
+        border: 1px solid var(--emerald-line);
+        color: var(--emerald-bright);
+        cursor: pointer;
+        transition: opacity var(--dur-fast) var(--ease);
+      }
+
+      .badge-pause.paused {
+        background: var(--red-soft);
+        border-color: rgba(248, 113, 113, 0.35);
+        color: var(--red);
+      }
+
+      .badge-pause.paused .status-dot {
+        background-color: var(--red);
+        box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.2);
+      }
+
+      /* ── Emergency Pause Bar ─────────────────────────────────── */
+
+      .pause-panel {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 14px;
+        padding: 16px 20px;
+        border: 1px solid var(--line-strong);
+        border-radius: var(--r-md);
+        background: var(--surface);
+        transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+      }
+
+      .pause-panel.paused {
+        border-color: rgba(248, 113, 113, 0.4);
+        background: linear-gradient(135deg, rgba(248, 113, 113, 0.11), rgba(16, 17, 19, 0.95));
+      }
+
+      .pause-panel-info {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 240px;
+        flex: 1;
+      }
+
+      .pause-panel-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .pause-panel-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      .pause-panel-desc {
+        font-size: 12px;
+        color: var(--text-secondary);
+        line-height: 1.45;
+      }
+
+      .pause-panel-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .pause-checkbox {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11.5px;
+        color: var(--text-secondary);
+        cursor: pointer;
+        user-select: none;
+        margin-right: 4px;
+      }
+
+      .pause-checkbox input {
+        width: 14px;
+        height: 14px;
+        accent-color: var(--emerald);
+      }
+
+      button.danger-solid {
+        background: rgba(248, 113, 113, 0.18);
+        border: 1px solid rgba(248, 113, 113, 0.45);
+        color: #fecaca;
+      }
+
+      button.danger-solid:hover:not(:disabled) {
+        background: rgba(248, 113, 113, 0.28);
+        border-color: rgba(248, 113, 113, 0.65);
+      }
+
+      button.amber-solid {
+        background: rgba(251, 191, 36, 0.14);
+        border: 1px solid rgba(251, 191, 36, 0.38);
+        color: var(--amber);
+      }
+
+      button.amber-solid:hover:not(:disabled) {
+        background: rgba(251, 191, 36, 0.24);
+        border-color: rgba(251, 191, 36, 0.58);
+      }
+
       /* ── Page frame ──────────────────────────────────────────── */
 
       .container {
@@ -1006,6 +1118,60 @@
         text-align: right;
       }
 
+      textarea.playbook-input {
+        width: 100%;
+        min-height: 112px;
+        padding: 10px 12px;
+        border: 1px solid var(--line-strong);
+        border-radius: var(--r-sm);
+        background: var(--surface-2);
+        color: var(--text);
+        font-family: var(--font-sans);
+        font-size: 13px;
+        line-height: 1.5;
+        resize: vertical;
+      }
+
+      textarea.playbook-input:focus {
+        outline: none;
+        border-color: var(--emerald);
+      }
+
+      .memory-panel {
+        margin-top: 14px;
+        padding: 16px 18px;
+        border: 1px solid var(--emerald-line);
+        border-radius: var(--r-md);
+        background: var(--surface-2);
+      }
+
+      .memory-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 9px 0;
+        border-bottom: 1px solid var(--line);
+        font-size: 12.5px;
+      }
+
+      .memory-item:last-child {
+        border-bottom: 0;
+      }
+
+      .memory-item-text {
+        color: var(--text);
+        line-height: 1.45;
+      }
+
+      .memory-item-meta {
+        display: block;
+        margin-top: 2px;
+        font-size: 10.5px;
+        color: var(--text-tertiary);
+        font-family: var(--font-mono);
+      }
+
       /* ── Responsive ──────────────────────────────────────────── */
 
       @media (max-width: 760px) {
@@ -1079,6 +1245,10 @@
           </div>
         </div>
         <div class="nav-badges">
+          <button id="nav-pause-badge" type="button" class="badge badge-pause" title="Click to jump to Arena Activity Switch">
+            <span class="status-dot"></span>
+            <span id="nav-pause-text">Arena Live</span>
+          </button>
           <div class="badge badge-cluster">
             <span class="status-dot"></span>
             <span>Solana Devnet</span>
@@ -1150,6 +1320,29 @@
             <h2 class="section-title">Arena Control</h2>
           </div>
         </div>
+
+        <!-- Global Pause / Resume Switch -->
+        <div id="pause-panel" class="pause-panel">
+          <div class="pause-panel-info">
+            <div class="pause-panel-head">
+              <span class="pause-panel-title">Global Arena Activity</span>
+              <span id="pause-status-pill" class="status-pill live">LIVE</span>
+            </div>
+            <p id="pause-status-desc" class="pause-panel-desc">
+              Auto-matchmaking, Stockfish execution, and new bet placement are running normally.
+            </p>
+          </div>
+          <div class="pause-panel-actions">
+            <label id="pause-cancel-wrap" class="pause-checkbox" title="Automatically cancel any upcoming SCHEDULED matches so bettors can immediately claim 100% refunds">
+              <input id="pause-cancel-scheduled" type="checkbox" />
+              <span>Cancel upcoming scheduled match</span>
+            </label>
+            <button id="btn-pause-drain" type="button" class="amber-solid">Drain &amp; Pause</button>
+            <button id="btn-pause-immediate" type="button" class="danger-solid">Pause Immediately</button>
+            <button id="btn-resume-arena" type="button" style="display: none;">Resume All Activities</button>
+          </div>
+        </div>
+
         <div class="card">
           <div class="card-body">
             <p class="section-desc">
@@ -1192,7 +1385,7 @@
               </div>
               <div class="form-group">
                 <label class="control-label" for="arena-new-countdown">Betting Window (minutes)</label>
-                <input id="arena-new-countdown" type="number" min="1" max="10080" value="60" />
+                <input id="arena-new-countdown" type="number" min="1" max="10080" value="5" />
               </div>
               <div class="form-group">
                 <label class="control-label" for="arena-new-category">Category</label>
@@ -1212,18 +1405,36 @@
       <section class="section-group" data-section="all,profiles">
         <div class="section-header-row">
           <div>
-            <div class="section-eyebrow">Roster • Stockfish Personas</div>
-            <h2 class="section-title">Engine Profiles</h2>
+            <div class="section-eyebrow">Roster • LLM Agents &amp; Stockfish</div>
+            <h2 class="section-title">Engine Profiles &amp; Playbooks</h2>
           </div>
         </div>
         <div class="card">
           <div class="card-body">
             <p class="section-desc">
-              The live roster used by the auto-pair rotation. Profiles are stored in Postgres; the bundled
-              JSON file is only the seed and offline fallback.
+              Plug in an LLM API key (Gemini, GPT, Claude, OpenRouter) with a custom chess playbook, or run local Stockfish.
+              API keys are encrypted at rest with AES-256-GCM and never returned to the browser. LLM agents automatically
+              enforce legal moves via <code>chess.js</code> and learn from Stockfish post-game blunder reviews.
             </p>
             <div id="profile-list" class="profile-grid">
               <div class="empty-state">Loading profiles…</div>
+            </div>
+
+            <div id="memory-drawer" class="memory-panel" style="display: none;">
+              <div class="admin-toolbar" style="margin-bottom: 10px;">
+                <strong id="memory-drawer-title" style="font-size: 13.5px;">Learned Skills</strong>
+                <button id="memory-drawer-close" type="button" class="mini-btn" style="margin-left: auto;">Close</button>
+              </div>
+              <div id="memory-list"></div>
+              <div class="form-grid" style="margin-top: 12px;">
+                <div class="form-group full">
+                  <label class="control-label" for="memory-new-lesson">Add Coaching Rule to Agent Memory</label>
+                  <div style="display: flex; gap: 8px;">
+                    <input id="memory-new-lesson" placeholder="e.g. Never push f6 before castling kingside." style="flex: 1;" />
+                    <button id="memory-add-btn" type="button" class="secondary" style="height: 40px;">Add Rule</button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
           <div class="card-footer">
@@ -1236,20 +1447,35 @@
 
         <div class="card" style="margin-top: 14px;">
           <div class="card-body">
-            <p class="section-desc" id="profile-form-title">Add a new Stockfish persona.</p>
+            <div class="admin-toolbar" style="margin-bottom: 12px;">
+              <p class="section-desc" id="profile-form-title" style="margin: 0; margin-right: auto;">Add a new LLM agent or Stockfish persona.</p>
+              <button type="button" class="preset-pill" data-llm-preset="gemini">Preset: Gemini</button>
+              <button type="button" class="preset-pill" data-llm-preset="openai">Preset: GPT</button>
+              <button type="button" class="preset-pill" data-llm-preset="anthropic">Preset: Claude</button>
+            </div>
             <div class="form-grid">
               <div class="form-group">
+                <label class="control-label" for="profile-provider">Engine Provider</label>
+                <select id="profile-provider">
+                  <option value="gemini">Google Gemini (API Key)</option>
+                  <option value="openai">OpenAI GPT (API Key)</option>
+                  <option value="anthropic">Anthropic Claude (API Key)</option>
+                  <option value="openrouter">OpenRouter (Any Model)</option>
+                  <option value="stockfish">Stockfish (Local UCI)</option>
+                </select>
+              </div>
+              <div class="form-group">
                 <label class="control-label" for="profile-id">Profile ID</label>
-                <input id="profile-id" placeholder="atlas-stockfish-18" />
+                <input id="profile-id" placeholder="gemini-25-flash" />
                 <span class="control-help">Lowercase slug stored on match records; cannot change after creation</span>
               </div>
               <div class="form-group">
-                <label class="control-label" for="profile-name">Name</label>
-                <input id="profile-name" placeholder="Atlas" />
+                <label class="control-label" for="profile-name">Display Name</label>
+                <input id="profile-name" placeholder="Gemini 2.5 Flash" />
               </div>
               <div class="form-group">
                 <label class="control-label" for="profile-handle">Handle</label>
-                <input id="profile-handle" placeholder="atlas-engine" />
+                <input id="profile-handle" placeholder="gemini-flash" />
               </div>
               <div class="form-group">
                 <label class="control-label" for="profile-color">Preferred Color</label>
@@ -1258,33 +1484,48 @@
                   <option value="Black">Black</option>
                 </select>
               </div>
-              <div class="form-group">
+              <div class="form-group llm-only-field">
+                <label class="control-label" for="profile-model">Model ID</label>
+                <input id="profile-model" placeholder="gemini-2.5-flash" />
+                <span class="control-help">e.g. gemini-2.5-flash, gpt-4o-mini, claude-3-5-haiku-latest</span>
+              </div>
+              <div class="form-group full llm-only-field">
+                <label class="control-label" for="profile-apikey">Provider API Key (Encrypted at Rest)</label>
+                <input id="profile-apikey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste API key (AIza..., sk-..., sk-ant-...)" />
+                <span id="profile-apikey-help" class="control-help">Stored encrypted with AES-256-GCM in Postgres; never sent back to the browser.</span>
+              </div>
+              <div class="form-group full llm-only-field">
+                <label class="control-label" for="profile-playbook">Chess Playbook &amp; Strategy Rules</label>
+                <textarea id="profile-playbook" class="playbook-input" placeholder="Play sharp, attacking chess. Prioritize rapid piece development, castle before move 10, never hang undefended pieces, and convert winning endgames cleanly."></textarea>
+                <span class="control-help">Combined automatically with strict legal-move enforcement and this agent's self-learned post-game rules.</span>
+              </div>
+              <div class="form-group stockfish-only-field">
                 <label class="control-label" for="profile-skill">Skill Level (0–20)</label>
                 <input id="profile-skill" type="number" min="0" max="20" value="16" />
               </div>
-              <div class="form-group">
+              <div class="form-group stockfish-only-field">
                 <label class="control-label" for="profile-threads">Threads</label>
                 <input id="profile-threads" type="number" min="1" max="8" value="1" />
               </div>
-              <div class="form-group">
+              <div class="form-group stockfish-only-field">
                 <label class="control-label" for="profile-hash">Hash (MB)</label>
                 <input id="profile-hash" type="number" min="16" max="1024" value="64" />
               </div>
-              <div class="form-group">
+              <div class="form-group stockfish-only-field">
                 <label class="control-label" for="profile-movetime">Move Time (ms)</label>
                 <input id="profile-movetime" type="number" min="100" max="10000" value="1200" />
               </div>
-              <div class="form-group">
+              <div class="form-group stockfish-only-field">
                 <label class="control-label" for="profile-multipv">MultiPV</label>
                 <input id="profile-multipv" type="number" min="1" max="5" value="3" />
               </div>
               <div class="form-group">
-                <label class="control-label" for="profile-opening">Opening Name</label>
-                <input id="profile-opening" placeholder="Ruy Lopez" />
+                <label class="control-label" for="profile-opening">Opening / Playbook Label</label>
+                <input id="profile-opening" placeholder="Ruy Lopez / Aggressive Tactical" />
               </div>
               <div class="form-group">
-                <label class="control-label" for="profile-moves">Opening Moves (UCI, comma separated)</label>
-                <input id="profile-moves" placeholder="e2e4, g1f3, f1b5" />
+                <label class="control-label" for="profile-moves">Optional Opening Book Moves (UCI, comma separated)</label>
+                <input id="profile-moves" placeholder="Leave blank so the LLM chooses from move 1" />
               </div>
             </div>
           </div>
@@ -1855,14 +2096,57 @@
 
       /* ── Arena control, roster, invites ───────────────────────── */
 
-      const BETA_WEB_ORIGIN = 'https://dllxy64bv69x8.cloudfront.net';
+      const BETA_WEB_ORIGIN = 'https://ferascity.vercel.app';
       const arenaState = {
+        pause: { paused: false, mode: 'drain', reason: null, pausedAt: null },
         matches: [],
         profiles: [],
         invites: [],
         testers: [],
         editingProfileId: null,
       };
+
+      function renderPauseState() {
+        const pause = arenaState.pause || { paused: false };
+        const panel = $('pause-panel');
+        const pillEl = $('pause-status-pill');
+        const descEl = $('pause-status-desc');
+        const navBadge = $('nav-pause-badge');
+        const navText = $('nav-pause-text');
+        const cancelWrap = $('pause-cancel-wrap');
+        const btnDrain = $('btn-pause-drain');
+        const btnImmediate = $('btn-pause-immediate');
+        const btnResume = $('btn-resume-arena');
+
+        if (pause.paused) {
+          panel.classList.add('paused');
+          const modeLabel = pause.mode === 'immediate' ? 'PAUSED (IMMEDIATE)' : 'PAUSED (DRAINING)';
+          pillEl.className = 'status-pill aborted';
+          pillEl.textContent = modeLabel;
+          const since = pause.pausedAt ? ` since ${new Date(pause.pausedAt).toLocaleTimeString()}` : '';
+          const detail = pause.mode === 'immediate'
+            ? 'Auto-matchmaking, new bets, and Stockfish moves are frozen immediately.'
+            : 'Auto-matchmaking and new bets are halted; any in-progress LIVE match finishes and settles normally.';
+          descEl.textContent = `${pause.reason ? `${pause.reason} · ` : ''}${detail}${since}`;
+          navBadge.classList.add('paused');
+          navText.textContent = pause.mode === 'immediate' ? 'Arena Paused' : 'Arena Draining';
+          cancelWrap.style.display = 'none';
+          btnDrain.style.display = 'none';
+          btnImmediate.style.display = 'none';
+          btnResume.style.display = 'inline-flex';
+        } else {
+          panel.classList.remove('paused');
+          pillEl.className = 'status-pill live';
+          pillEl.textContent = 'LIVE';
+          descEl.textContent = 'Auto-matchmaking, Stockfish execution, and new bet placement are running normally.';
+          navBadge.classList.remove('paused');
+          navText.textContent = 'Arena Live';
+          cancelWrap.style.display = 'inline-flex';
+          btnDrain.style.display = 'inline-flex';
+          btnImmediate.style.display = 'inline-flex';
+          btnResume.style.display = 'none';
+        }
+      }
 
       async function adminRequest(method, url, body) {
         const response = await fetch(url, {
@@ -1960,7 +2244,10 @@
           const select = $(id);
           const previous = select.value;
           select.replaceChildren(...active.map((profile) => {
-            const option = el('option', '', `${profile.name} · skill ${profile.engine?.skillLevel ?? '?'}`);
+            const prov = profile.engine?.provider && profile.engine.provider !== 'stockfish'
+              ? `${profile.engine.provider.toUpperCase()} (${profile.engine.model || 'LLM'})`
+              : `Stockfish ${profile.engine?.skillLevel ?? '?'}`;
+            const option = el('option', '', `${profile.name} · ${prov}`);
             option.value = profile.id;
             return option;
           }));
@@ -1975,20 +2262,41 @@
           return;
         }
         list.replaceChildren(...arenaState.profiles.map((profile) => {
+          const provider = profile.engine?.provider || 'stockfish';
+          const isLlm = provider !== 'stockfish';
           const card = el('div', `profile-card${profile.active ? '' : ' retired'}`);
           card.append(el('h3', '', profile.name), el('div', 'handle', profile.handle));
           const dl = el('dl');
-          const pairs = [
-            ['ID', profile.id],
-            ['Color', profile.color],
-            ['Skill', profile.engine?.skillLevel ?? '—'],
-            ['Threads', profile.engine?.threads ?? '—'],
-            ['Hash', `${profile.engine?.hashMb ?? '—'} MB`],
-            ['Opening', profile.opening?.name || 'Stockfish'],
-            ['Status', profile.active ? 'ACTIVE' : 'RETIRED'],
-          ];
+          const pairs = isLlm
+            ? [
+                ['ID', profile.id],
+                ['Provider', provider.toUpperCase()],
+                ['Model', profile.engine?.model || profile.engine?.name || '—'],
+                ['API Key', profile.hasApiKey ? 'Encrypted ✓' : 'Missing'],
+                ['Playbook', profile.playbook ? `${profile.playbook.slice(0, 32)}…` : 'Default rules'],
+                ['Status', profile.active ? 'ACTIVE' : 'RETIRED'],
+              ]
+            : [
+                ['ID', profile.id],
+                ['Provider', 'STOCKFISH'],
+                ['Skill', profile.engine?.skillLevel ?? '—'],
+                ['Threads / Hash', `${profile.engine?.threads ?? 1}t · ${profile.engine?.hashMb ?? 64} MB`],
+                ['Opening', profile.opening?.name || 'Stockfish'],
+                ['Status', profile.active ? 'ACTIVE' : 'RETIRED'],
+              ];
           for (const [label, value] of pairs) dl.append(el('dt', '', label), el('dd', '', String(value)));
           const actions = el('div', 'admin-actions');
+          if (isLlm) {
+            const testBtn = el('button', 'mini-btn primary', 'Test Key');
+            testBtn.type = 'button';
+            testBtn.dataset.profileAction = 'test';
+            testBtn.dataset.profileId = profile.id;
+            const memBtn = el('button', 'mini-btn', 'Skills');
+            memBtn.type = 'button';
+            memBtn.dataset.profileAction = 'memory';
+            memBtn.dataset.profileId = profile.id;
+            actions.append(testBtn, memBtn);
+          }
           const edit = el('button', 'mini-btn', 'Edit');
           edit.type = 'button';
           edit.dataset.profileAction = 'edit';
@@ -2073,7 +2381,13 @@
       }
 
       async function loadArena() {
-        arenaState.matches = await adminRequest('GET', '/api/arena/matches');
+        const [matches, pause] = await Promise.all([
+          adminRequest('GET', '/api/arena/matches'),
+          adminRequest('GET', '/api/arena/pause').catch(() => ({ paused: false, mode: 'drain' })),
+        ]);
+        arenaState.matches = matches;
+        arenaState.pause = pause;
+        renderPauseState();
         renderArena();
         // Suggest the next round id/title so an operator can create a match
         // without having to look up the current counter.
@@ -2102,13 +2416,45 @@
         renderInvites();
       }
 
+      let activeMemoryProfileId = null;
+
+      function syncProviderFields() {
+        const provider = $('profile-provider').value;
+        const isLlm = provider !== 'stockfish';
+        document.querySelectorAll('.llm-only-field').forEach((node) => {
+          node.style.display = isLlm ? '' : 'none';
+        });
+        document.querySelectorAll('.stockfish-only-field').forEach((node) => {
+          node.style.display = isLlm ? 'none' : '';
+        });
+      }
+
+      $('profile-provider').addEventListener('change', () => {
+        const p = $('profile-provider').value;
+        const defaults = {
+          gemini: 'gemini-2.5-flash',
+          openai: 'gpt-4o-mini',
+          anthropic: 'claude-3-5-haiku-latest',
+          openrouter: 'google/gemini-2.5-flash',
+        };
+        if (defaults[p] && !arenaState.editingProfileId) {
+          $('profile-model').value = defaults[p];
+        }
+        syncProviderFields();
+      });
+
       function resetProfileForm() {
         arenaState.editingProfileId = null;
+        $('profile-provider').value = 'gemini';
         $('profile-id').value = '';
         $('profile-id').disabled = false;
         $('profile-name').value = '';
         $('profile-handle').value = '';
         $('profile-color').value = 'White';
+        $('profile-model').value = 'gemini-2.5-flash';
+        $('profile-apikey').value = '';
+        $('profile-apikey-help').textContent = 'Stored encrypted with AES-256-GCM in Postgres; never sent back to the browser.';
+        $('profile-playbook').value = '';
         $('profile-skill').value = '16';
         $('profile-threads').value = '1';
         $('profile-hash').value = '64';
@@ -2116,17 +2462,26 @@
         $('profile-multipv').value = '3';
         $('profile-opening').value = '';
         $('profile-moves').value = '';
-        $('profile-form-title').textContent = 'Add a new Stockfish persona.';
+        $('profile-form-title').textContent = 'Add a new LLM agent or Stockfish persona.';
         $('profile-save').textContent = 'Create Profile';
+        syncProviderFields();
       }
 
       function fillProfileForm(profile) {
         arenaState.editingProfileId = profile.id;
+        const provider = profile.engine?.provider || 'stockfish';
+        $('profile-provider').value = provider;
         $('profile-id').value = profile.id;
         $('profile-id').disabled = true;
         $('profile-name').value = profile.name;
         $('profile-handle').value = profile.handle;
         $('profile-color').value = profile.color || 'White';
+        $('profile-model').value = profile.engine?.model || '';
+        $('profile-apikey').value = '';
+        $('profile-apikey-help').textContent = profile.hasApiKey
+          ? 'An encrypted API key is saved. Leave blank to keep it, or paste a new key to rotate.'
+          : 'No API key stored yet. Paste your provider API key to enable live LLM moves.';
+        $('profile-playbook').value = profile.playbook || '';
         $('profile-skill').value = String(profile.engine?.skillLevel ?? 16);
         $('profile-threads').value = String(profile.engine?.threads ?? 1);
         $('profile-hash').value = String(profile.engine?.hashMb ?? 64);
@@ -2136,17 +2491,24 @@
         $('profile-moves').value = (profile.opening?.moves || []).join(', ');
         $('profile-form-title').textContent = `Editing ${profile.name}.`;
         $('profile-save').textContent = 'Save Changes';
+        syncProviderFields();
         $('profile-name').focus();
       }
 
       function profilePayload() {
+        const provider = $('profile-provider').value;
+        const isLlm = provider !== 'stockfish';
+        const model = $('profile-model').value.trim();
+        const apiKey = $('profile-apikey').value.trim();
         return {
           id: $('profile-id').value.trim().toLowerCase(),
           name: $('profile-name').value.trim(),
           handle: $('profile-handle').value.trim().toLowerCase(),
           color: $('profile-color').value,
           engine: {
-            name: 'Stockfish',
+            name: isLlm ? (model || provider) : 'Stockfish',
+            provider,
+            ...(isLlm ? { model } : {}),
             skillLevel: Number($('profile-skill').value),
             threads: Number($('profile-threads').value),
             hashMb: Number($('profile-hash').value),
@@ -2157,9 +2519,58 @@
             name: $('profile-opening').value.trim(),
             moves: $('profile-moves').value.split(',').map((move) => move.trim()).filter(Boolean),
           },
+          playbook: $('profile-playbook').value.trim(),
+          ...(apiKey ? { apiKey } : {}),
           active: true,
         };
       }
+
+      async function openMemoryDrawer(profile) {
+        activeMemoryProfileId = profile.id;
+        $('memory-drawer-title').textContent = `Learned Skills & Self-Reflection Memory · ${profile.name}`;
+        $('memory-drawer').style.display = 'block';
+        $('memory-list').replaceChildren(emptyRow('Loading learned skills…'));
+        const memories = await adminRequest('GET', `/api/profiles/${encodeURIComponent(profile.id)}/memory`);
+        if (memories.length === 0) {
+          $('memory-list').replaceChildren(emptyRow('No learned rules yet. This agent automatically distills new rules after each completed match—or add one below.'));
+          return;
+        }
+        $('memory-list').replaceChildren(...memories.map((item) => {
+          const row = el('div', 'memory-item');
+          const textWrap = el('div');
+          textWrap.append(
+            el('div', 'memory-item-text', item.lesson),
+            el('span', 'memory-item-meta', `${item.category}${item.matchId ? ` · ${item.matchId}` : ''}${item.evalSwingCp ? ` · -${(item.evalSwingCp / 100).toFixed(1)}p swing` : ''}`),
+          );
+          const del = el('button', 'mini-btn danger', 'Remove');
+          del.type = 'button';
+          del.dataset.memoryDeleteId = String(item.id);
+          row.append(textWrap, del);
+          return row;
+        }));
+      }
+
+      $('memory-drawer-close').onclick = () => {
+        activeMemoryProfileId = null;
+        $('memory-drawer').style.display = 'none';
+      };
+
+      $('memory-add-btn').onclick = async () => {
+        if (!activeMemoryProfileId) return;
+        const lesson = $('memory-new-lesson').value.trim();
+        if (!lesson) return;
+        try {
+          await adminRequest('POST', `/api/profiles/${encodeURIComponent(activeMemoryProfileId)}/memory`, { lesson, category: 'OPERATOR' });
+          $('memory-new-lesson').value = '';
+          const profile = arenaState.profiles.find((p) => p.id === activeMemoryProfileId);
+          if (profile) await openMemoryDrawer(profile);
+          message('Coaching rule added to agent memory.');
+        } catch (error) {
+          message(`Could not add rule: ${error.message}`, true);
+        }
+      };
+
+      syncProviderFields();
 
       function copyText(value) {
         if (navigator.clipboard?.writeText) {
@@ -2211,6 +2622,56 @@
           return;
         }
 
+        const presetBtn = event.target.closest('[data-llm-preset]');
+        if (presetBtn) {
+          resetProfileForm();
+          const kind = presetBtn.dataset.llmPreset;
+          if (kind === 'gemini') {
+            $('profile-provider').value = 'gemini';
+            $('profile-id').value = 'gemini-25-flash';
+            $('profile-name').value = 'Gemini 2.5 Flash';
+            $('profile-handle').value = 'gemini-flash';
+            $('profile-model').value = 'gemini-2.5-flash';
+            $('profile-color').value = 'White';
+            $('profile-opening').value = 'Dynamic Positional';
+            $('profile-playbook').value = 'Play active, principled chess. Fight for central control (d4/e4/d5/e5), castle early, double-check every square for tactical forks or hanging pieces before moving, and press initiative when ahead.';
+          } else if (kind === 'openai') {
+            $('profile-provider').value = 'openai';
+            $('profile-id').value = 'gpt-4o-mini';
+            $('profile-name').value = 'GPT-4o';
+            $('profile-handle').value = 'gpt-4o';
+            $('profile-model').value = 'gpt-4o-mini';
+            $('profile-color').value = 'Black';
+            $('profile-opening').value = 'Sharp Tactical Counter';
+            $('profile-playbook').value = 'Play sharp, concrete tactical chess. Prioritize king safety first, punish greedy pawn grabs, look for piece forks and back-rank tactics, and trade into winning endgames when up material.';
+          } else if (kind === 'anthropic') {
+            $('profile-provider').value = 'anthropic';
+            $('profile-id').value = 'claude-sonnet';
+            $('profile-name').value = 'Claude Sonnet';
+            $('profile-handle').value = 'claude-sonnet';
+            $('profile-model').value = 'claude-3-5-haiku-latest';
+            $('profile-color').value = 'White';
+            $('profile-opening').value = 'Classical Structure';
+            $('profile-playbook').value = 'Play classical, solid chess with clean pawn structure. Avoid weakening king-side pawns, place rooks on open files, and outplay opponents patiently in the endgame.';
+          }
+          syncProviderFields();
+          $('profile-apikey').focus();
+          return;
+        }
+
+        const memDelBtn = event.target.closest('[data-memory-delete-id]');
+        if (memDelBtn && activeMemoryProfileId) {
+          try {
+            await adminRequest('DELETE', `/api/profiles/${encodeURIComponent(activeMemoryProfileId)}/memory/${encodeURIComponent(memDelBtn.dataset.memoryDeleteId)}`);
+            const profile = arenaState.profiles.find((p) => p.id === activeMemoryProfileId);
+            if (profile) await openMemoryDrawer(profile);
+            message('Memory rule removed.');
+          } catch (error) {
+            message(`Could not remove rule: ${error.message}`, true);
+          }
+          return;
+        }
+
         const profileButton = event.target.closest('[data-profile-action]');
         if (profileButton) {
           const { profileAction: action, profileId: id } = profileButton.dataset;
@@ -2220,6 +2681,17 @@
             if (action === 'edit') {
               fillProfileForm(profile);
               $('profile-save').scrollIntoView({ behavior: 'smooth', block: 'center' });
+              return;
+            }
+            if (action === 'test') {
+              message(`Testing API connection for ${profile.name}…`);
+              const res = await adminRequest('POST', `/api/profiles/${encodeURIComponent(id)}/test`, {});
+              message(`${profile.name} (${res.model}) responded in ${res.latencyMs}ms · sample move ${res.sampleMove}${res.reasoning ? ` ("${res.reasoning}")` : ''}`);
+              return;
+            }
+            if (action === 'memory') {
+              await openMemoryDrawer(profile);
+              $('memory-drawer').scrollIntoView({ behavior: 'smooth', block: 'center' });
               return;
             }
             if (action === 'toggle') {
@@ -2276,6 +2748,52 @@
       $('profile-refresh').onclick = () => loadProfiles().then(() => message('Roster refreshed.')).catch((error) => message(error.message, true));
       $('profile-reset').onclick = () => resetProfileForm();
       $('invite-refresh').onclick = () => loadInvites().then(() => message('Invites refreshed.')).catch((error) => message(error.message, true));
+
+      $('nav-pause-badge').onclick = () => {
+        $('pause-panel').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      };
+
+      async function triggerArenaPause(mode) {
+        try {
+          const cancelScheduled = $('pause-cancel-scheduled').checked;
+          const modeDesc = mode === 'immediate'
+            ? 'PAUSE IMMEDIATELY (freezes matchmaking, new bets, and Stockfish moves right away)'
+            : 'DRAIN & PAUSE (halts matchmaking and new bets, lets any live game finish and settle)';
+          if (!confirm(`Confirm ${modeDesc}?${cancelScheduled ? '\n\nAny upcoming SCHEDULED matches will also be cancelled and refunded.' : ''}`)) {
+            return;
+          }
+          const result = await adminRequest('POST', '/api/arena/pause', {
+            paused: true,
+            mode,
+            reason: mode === 'immediate' ? 'Operator immediate pause' : 'Operator drain & pause',
+            cancelScheduled,
+          });
+          arenaState.pause = result;
+          renderPauseState();
+          const cancelledNote = result.cancelledMatches?.length
+            ? ` Cancelled scheduled matches: ${result.cancelledMatches.join(', ')}.`
+            : '';
+          message(`Arena paused (${mode}).${cancelledNote}`);
+          await loadArena();
+        } catch (error) {
+          message(`Pause failed: ${error.message}`, true);
+        }
+      }
+
+      $('btn-pause-drain').onclick = () => triggerArenaPause('drain');
+      $('btn-pause-immediate').onclick = () => triggerArenaPause('immediate');
+      $('btn-resume-arena').onclick = async () => {
+        try {
+          if (!confirm('Resume all arena activities (auto-matchmaking, Stockfish moves, and betting)?')) return;
+          const result = await adminRequest('POST', '/api/arena/resume', {});
+          arenaState.pause = result;
+          renderPauseState();
+          message('Arena resumed. Auto-matchmaking and betting are active.');
+          await loadArena();
+        } catch (error) {
+          message(`Resume failed: ${error.message}`, true);
+        }
+      };
 
       $('arena-create').onclick = async () => {
         try {

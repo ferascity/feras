@@ -4,18 +4,81 @@ const { GENESIS_HASH, nextTranscriptHash } = require('./canonical');
 class MatchRepository {
   constructor(connectionString) {
     this.pool = new Pool({ connectionString, max: Number(process.env.FERAS_DB_POOL_SIZE || 10) });
+    this._settingsReady = false;
   }
 
   async close() { await this.pool.end(); }
+
+  async _ensureSettingsTable() {
+    if (this._settingsReady) return;
+    await this.pool.query(
+      `CREATE TABLE IF NOT EXISTS platform_settings (
+         key TEXT PRIMARY KEY,
+         value JSONB NOT NULL,
+         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+       )`,
+    );
+    this._settingsReady = true;
+  }
+
+  async getPauseState() {
+    await this._ensureSettingsTable();
+    const { rows } = await this.pool.query(
+      'SELECT value, updated_at FROM platform_settings WHERE key = $1',
+      ['arena_pause'],
+    );
+    if (!rows[0] || !rows[0].value) {
+      return { paused: false, mode: 'drain', reason: null, pausedAt: null, updatedAt: null };
+    }
+    const val = rows[0].value;
+    return {
+      paused: val.paused === true,
+      mode: val.mode === 'immediate' ? 'immediate' : 'drain',
+      reason: val.reason || null,
+      pausedAt: val.paused ? (val.pausedAt || new Date(rows[0].updated_at).toISOString()) : null,
+      updatedAt: new Date(rows[0].updated_at).toISOString(),
+    };
+  }
+
+  async setPauseState({ paused, mode = 'drain', reason = null, cancelScheduled = false } = {}) {
+    await this._ensureSettingsTable();
+    const isPaused = Boolean(paused);
+    const normalizedMode = mode === 'immediate' ? 'immediate' : 'drain';
+    const payload = {
+      paused: isPaused,
+      mode: normalizedMode,
+      reason: isPaused ? (reason || 'Paused by operator') : null,
+      pausedAt: isPaused ? new Date().toISOString() : null,
+    };
+    await this.pool.query(
+      `INSERT INTO platform_settings (key, value, updated_at)
+       VALUES ($1, $2, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      ['arena_pause', payload],
+    );
+    const cancelledMatches = [];
+    if (isPaused && cancelScheduled) {
+      const scheduled = await this.listMatches('SCHEDULED', 100);
+      for (const match of scheduled) {
+        try {
+          await this.cancelMatch(match.id, payload.reason || 'Arena paused by operator');
+          cancelledMatches.push(match.id);
+        } catch {
+          // Ignore already completed/cancelled matches
+        }
+      }
+    }
+    return { ...(await this.getPauseState()), cancelledMatches };
+  }
 
   async createMatch(match) {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
       await client.query(
-        `INSERT INTO matches (id, title, category, status, white_profile, black_profile, engine_settings, initial_fen, current_fen, white_clock_ms, black_clock_ms, increment_ms, market_lock_time, transcript_hash)
-         VALUES ($1,$2,$3,'SCHEDULED',$4,$5,$6,$7,$7,$8,$8,$9,$10,$11)`,
-        [match.id, match.title, match.category, match.whiteProfile, match.blackProfile, match.engineSettings, match.initialFen, match.baseTimeMs, match.incrementMs, match.marketLockTime, match.initialHash],
+        `INSERT INTO matches (id, title, category, arena_mode, chain, status, white_profile, black_profile, engine_settings, initial_fen, current_fen, white_clock_ms, black_clock_ms, increment_ms, market_lock_time, transcript_hash)
+         VALUES ($1,$2,$3,$4,$5,'SCHEDULED',$6,$7,$8,$9,$9,$10,$10,$11,$12,$13)`,
+        [match.id, match.title, match.category, match.arenaMode || 'AI', match.chain || 'SOLANA', match.whiteProfile, match.blackProfile, match.engineSettings, match.initialFen, match.baseTimeMs, match.incrementMs, match.marketLockTime, match.initialHash],
       );
       await this._appendEvent(client, match.id, 1, 'MATCH_CREATED', { type: 'MATCH_CREATED', matchId: match.id, initialFen: match.initialFen }, GENESIS_HASH, match.initialHash);
       await this.enqueueMarketCommand(client, match.id, 'CREATE', `market:create:${match.id}`, { matchId: match.id, lockTime: match.marketLockTime });
@@ -46,10 +109,11 @@ class MatchRepository {
       if (match.current_ply !== expectedPly) throw new Error('Stale worker lease: match ply changed');
       const sequence = expectedPly + 2;
       const analysisJson = JSON.stringify(move.analysis || []);
+      const stockSnapshotJson = move.stockSnapshot ? JSON.stringify(move.stockSnapshot) : null;
       await client.query(
-        `INSERT INTO match_moves (match_id, ply, uci, san, fen, pgn, color, piece, captured, promotion, is_check, is_checkmate, time_spent_ms, white_clock_ms, black_clock_ms, eval_centipawns, analysis)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
-        [matchId, move.ply, move.uci, move.san, move.fen, move.pgn, move.color, move.piece, move.captured, move.promotion, move.isCheck, move.isCheckmate, move.timeSpentMs, move.whiteClockMs, move.blackClockMs, move.evalCentipawns, analysisJson],
+        `INSERT INTO match_moves (match_id, ply, uci, san, fen, pgn, color, piece, captured, promotion, is_check, is_checkmate, time_spent_ms, white_clock_ms, black_clock_ms, eval_centipawns, analysis, stock_snapshot, reasoning, illegal_attempts)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+        [matchId, move.ply, move.uci, move.san, move.fen, move.pgn, move.color, move.piece, move.captured, move.promotion, move.isCheck, move.isCheckmate, move.timeSpentMs, move.whiteClockMs, move.blackClockMs, move.evalCentipawns, analysisJson, stockSnapshotJson, move.reasoning || null, Number(move.illegalAttempts || 0)],
       );
       await this._appendEvent(client, matchId, sequence, 'MOVE', event, match.transcript_hash || GENESIS_HASH, eventHash);
       await client.query(
@@ -107,11 +171,22 @@ class MatchRepository {
     );
   }
 
-  async listMatches(status, limit = 200) {
+  async listMatches(status, limit = 200, arenaMode = null) {
     const safeLimit = Math.max(1, Math.min(500, Math.trunc(Number(limit) || 200)));
+    const conditions = [];
+    const params = [];
+    if (status) {
+      params.push(status);
+      conditions.push(`status = $${params.length}`);
+    }
+    if (arenaMode) {
+      params.push(arenaMode);
+      conditions.push(`arena_mode = $${params.length}`);
+    }
+    const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const { rows } = await this.pool.query(
       `SELECT * FROM matches
-        ${status ? 'WHERE status = $1' : ''}
+        ${whereClause}
         ORDER BY CASE status
                    WHEN 'LIVE' THEN 0
                    WHEN 'SCHEDULED' THEN 1
@@ -120,7 +195,7 @@ class MatchRepository {
                  END,
                  COALESCE(started_at, created_at) DESC
         LIMIT ${safeLimit}`,
-      status ? [status] : [],
+      params,
     );
     return rows;
   }
@@ -248,6 +323,15 @@ class MatchRepository {
     return Number(rows[0]?.max || 0);
   }
 
+  /** Highest `stocks-NNN` id in the table, independent of the listing limit. */
+  async maxStocksNumber() {
+    const { rows } = await this.pool.query(
+      `SELECT COALESCE(MAX(SUBSTRING(id FROM '^stocks-([0-9]+)$')::int), 0) AS max
+         FROM matches WHERE id ~ '^stocks-[0-9]+$'`,
+    );
+    return Number(rows[0]?.max || 0);
+  }
+
   /** Force a final result. The settlement worker retries the on-chain lock if needed. */
   async forceResult(matchId, { result, terminationReason = 'Result set by operator' }) {
     if (!['1-0', '0-1', '1/2-1/2'].includes(result)) {
@@ -365,6 +449,136 @@ class MatchRepository {
     const { rowCount } = await this.pool.query('DELETE FROM matches WHERE id = $1', [matchId]);
     if (rowCount !== 1) throw Object.assign(new Error('Match not found'), { status: 404 });
     return { id: matchId, deleted: true };
+  }
+
+  /**
+   * Compute live AI Agent / Model Elo leaderboard chronologically from completed
+   * matches, combined with learned skill counts and illegal-move retry stats.
+   */
+  async getLeaderboard() {
+    const [matchesRes, profilesRes, memoryRes, illegalRes] = await Promise.all([
+      this.pool.query(
+        `SELECT id, white_profile, black_profile, result, current_ply, completed_at, created_at
+           FROM matches
+          WHERE status = 'COMPLETED' AND result IN ('1-0', '0-1', '1/2-1/2')
+            AND COALESCE(arena_mode, 'AI') = 'AI'
+          ORDER BY COALESCE(completed_at, created_at) ASC`,
+      ),
+      this.pool.query(
+        'SELECT id, name, handle, engine, opening, active FROM agent_profiles',
+      ).catch(() => ({ rows: [] })),
+      this.pool.query(
+        'SELECT profile_id, COUNT(*)::int AS count FROM agent_memory GROUP BY profile_id',
+      ).catch(() => ({ rows: [] })),
+      this.pool.query(
+        `SELECT m.id AS match_id,
+                SUM(CASE WHEN mv.color = 'WHITE' THEN COALESCE(mv.illegal_attempts, 0) ELSE 0 END)::int AS white_illegal,
+                SUM(CASE WHEN mv.color = 'BLACK' THEN COALESCE(mv.illegal_attempts, 0) ELSE 0 END)::int AS black_illegal
+           FROM matches m
+           JOIN match_moves mv ON mv.match_id = m.id
+          WHERE m.status = 'COMPLETED'
+          GROUP BY m.id`,
+      ).catch(() => ({ rows: [] })),
+    ]);
+
+    const memoryById = new Map(memoryRes.rows.map((r) => [r.profile_id, Number(r.count || 0)]));
+    const illegalByMatch = new Map(
+      illegalRes.rows.map((r) => [
+        r.match_id,
+        { white: Number(r.white_illegal || 0), black: Number(r.black_illegal || 0) },
+      ]),
+    );
+
+    const agents = new Map();
+    const ensureAgent = (profile) => {
+      if (!profile?.id) return null;
+      if (!agents.has(profile.id)) {
+        const provider = profile.engine?.provider || 'stockfish';
+        const model = profile.engine?.model || profile.engine?.name || 'Stockfish';
+        agents.set(profile.id, {
+          id: profile.id,
+          name: profile.name || profile.id,
+          handle: profile.handle || profile.id,
+          provider,
+          model,
+          opening: profile.opening?.name || 'Playbook',
+          active: profile.active !== false,
+          elo: 1500,
+          peakElo: 1500,
+          matches: 0,
+          wins: 0,
+          draws: 0,
+          losses: 0,
+          totalPlies: 0,
+          illegalMoveAttempts: 0,
+          lessonsLearned: memoryById.get(profile.id) || 0,
+          lastPlayedAt: null,
+        });
+      }
+      return agents.get(profile.id);
+    };
+
+    for (const p of profilesRes.rows) ensureAgent(p);
+
+    const K = 24;
+    for (const row of matchesRes.rows) {
+      const white = ensureAgent(row.white_profile);
+      const black = ensureAgent(row.black_profile);
+      if (!white || !black) continue;
+
+      const expectedWhite = 1 / (1 + Math.pow(10, (black.elo - white.elo) / 400));
+      const expectedBlack = 1 - expectedWhite;
+      const scoreWhite = row.result === '1-0' ? 1 : row.result === '1/2-1/2' ? 0.5 : 0;
+      const scoreBlack = 1 - scoreWhite;
+
+      white.elo = Math.round(white.elo + K * (scoreWhite - expectedWhite));
+      black.elo = Math.round(black.elo + K * (scoreBlack - expectedBlack));
+      white.peakElo = Math.max(white.peakElo, white.elo);
+      black.peakElo = Math.max(black.peakElo, black.elo);
+
+      white.matches += 1;
+      black.matches += 1;
+      white.totalPlies += Math.ceil(Number(row.current_ply || 0) / 2);
+      black.totalPlies += Math.floor(Number(row.current_ply || 0) / 2);
+
+      if (scoreWhite === 1) {
+        white.wins += 1;
+        black.losses += 1;
+      } else if (scoreBlack === 1) {
+        black.wins += 1;
+        white.losses += 1;
+      } else {
+        white.draws += 1;
+        black.draws += 1;
+      }
+
+      const illegals = illegalByMatch.get(row.id);
+      if (illegals) {
+        white.illegalMoveAttempts += illegals.white;
+        black.illegalMoveAttempts += illegals.black;
+      }
+
+      const ts = new Date(row.completed_at || row.created_at).toISOString();
+      white.lastPlayedAt = ts;
+      black.lastPlayedAt = ts;
+    }
+
+    const standings = [...agents.values()]
+      .map((item) => ({
+        ...item,
+        winRate: item.matches > 0 ? Number(((item.wins / item.matches) * 100).toFixed(1)) : 0,
+      }))
+      .sort((a, b) => {
+        if (b.elo !== a.elo) return b.elo - a.elo;
+        if (b.wins !== a.wins) return b.wins - a.wins;
+        return b.matches - a.matches;
+      });
+
+    return {
+      updatedAt: new Date().toISOString(),
+      totalMatches: matchesRes.rows.length,
+      models: standings,
+    };
   }
 }
 

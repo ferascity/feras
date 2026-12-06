@@ -149,12 +149,13 @@ async function readFeeBps(connection, programId, configPda) {
 function marketStats(data, feeBps) {
   if (!data || data.length < 179) return null;
   const status = data[144];
+  const base = data[145] === 1 ? 147 : 146;
   const pools = [
-    readU64Number(data, 147),
-    readU64Number(data, 155),
-    readU64Number(data, 163),
+    readU64Number(data, base),
+    readU64Number(data, base + 8),
+    readU64Number(data, base + 16),
   ];
-  const totalPool = readU64Number(data, 171);
+  const totalPool = readU64Number(data, base + 24);
   const fee = Math.floor((totalPool * feeBps) / 10_000);
   const netPool = totalPool - fee;
   const multiplier = (pool) => (totalPool > 0 && pool > 0 ? netPool / pool : 0);
@@ -171,7 +172,17 @@ function marketStats(data, feeBps) {
 
 async function enrichMarkets(matches) {
   const list = Array.isArray(matches) ? matches : [matches];
-  const addresses = [...new Set(list.map((match) => match?.marketAddress).filter(Boolean))];
+  const baseMatches = list.filter((match) => match?.chain === 'BASE' && match?.marketAddress);
+  if (baseMatches.length > 0) {
+    try {
+      const { enrichBaseMarkets } = require('../backend/src/base-positions');
+      await enrichBaseMarkets(baseMatches);
+    } catch (error) {
+      process.stderr.write(`Base pool enrichment failed: ${error instanceof Error ? error.message : error}\n`);
+    }
+  }
+  const solanaMatches = list.filter((match) => match?.chain !== 'BASE' && match?.marketAddress);
+  const addresses = [...new Set(solanaMatches.map((match) => match?.marketAddress).filter(Boolean))];
   if (addresses.length === 0) return matches;
 
   try {
@@ -187,7 +198,7 @@ async function enrichMarkets(matches) {
       const stats = marketStats(accounts[index]?.data, feeBps);
       if (stats) byAddress.set(address, stats);
     });
-    for (const match of list) {
+    for (const match of solanaMatches) {
       const stats = match?.marketAddress ? byAddress.get(match.marketAddress) : null;
       if (!stats) continue;
       match.poolVolumeUsdc = stats.poolVolumeUsdc;
@@ -264,6 +275,16 @@ async function assertMarketOnChain({ connection, programId, configPda, match }) 
 async function buildPositionInstruction(body) {
   if (body.cluster !== 'devnet') throw new Error('Only devnet is supported');
   if (!Object.hasOwn(OUTCOME, body.outcome)) throw new Error('Invalid market outcome');
+
+  if (matchReadApi?.repository) {
+    const pauseState = await matchReadApi.repository.getPauseState().catch(() => null);
+    if (pauseState?.paused) {
+      throw Object.assign(
+        new Error(pauseState.reason ? `Arena is temporarily paused: ${pauseState.reason}` : 'Arena is temporarily paused by operator'),
+        { status: 503 },
+      );
+    }
+  }
 
   const programId = asPublicKey(required('FERAS_PROGRAM_ID'), 'FERAS_PROGRAM_ID');
   const mint = asPublicKey(required('FERAS_DEVNET_USDC_MINT'), 'FERAS_DEVNET_USDC_MINT');
@@ -384,15 +405,17 @@ async function loadOwnerPositions(ownerAddress, registry) {
       if (!marketData) return null;
       const stats = marketStats(marketData, feeBps);
       const marketStatus = marketData[144];
-      const resolvedOutcome = marketData[145] === 1
+      const hasResult = marketData[145] === 1;
+      const base = hasResult ? 147 : 146;
+      const resolvedOutcome = hasResult
         ? ['WHITE', 'DRAW', 'BLACK'][marketData[146]]
         : null;
-      const claimDeadline = Number(marketData.readBigInt64LE(235));
+      const claimDeadline = Number(marketData.readBigInt64LE(base + 88));
       const nowSeconds = Math.floor(Date.now() / 1000);
       const payoutBaseUnits = (() => {
         if (marketStatus !== 2 || !resolvedOutcome || outcome !== resolvedOutcome) return 0n;
-        const pools = [147, 155, 163].map((offset) => BigInt(readU64Number(marketData, offset)));
-        const totalPool = BigInt(readU64Number(marketData, 171));
+        const pools = [base, base + 8, base + 16].map((offset) => BigInt(readU64Number(marketData, offset)));
+        const totalPool = BigInt(readU64Number(marketData, base + 24));
         const fee = BigInt(Math.floor(Number(totalPool) * feeBps / 10_000));
         const netPool = totalPool - fee;
         const winningPool = pools[outcomeIndex];
@@ -412,7 +435,7 @@ async function loadOwnerPositions(ownerAddress, registry) {
         !claimed && !refunded && marketStatus === 2 &&
         resolvedOutcome === outcome && nowSeconds <= claimDeadline;
       const canRefund =
-        !claimed && !refunded && marketStatus === 3 && nowSeconds <= claimDeadline;
+        !claimed && !refunded && marketStatus === 3;
       const latestSignature = await connection.getSignaturesForAddress(pubkey, { limit: 1 });
       const signature = latestSignature[0];
       const multiplierKey = `${outcome.toLowerCase()}Multiplier`;
@@ -549,7 +572,18 @@ async function handle(request, response) {
     }
     const url = new URL(request.url, `http://${request.headers.host}`);
     if (request.method === 'GET' && url.pathname === '/healthz') {
-      return json(response, 200, { service: 'feras-market-api', cluster: 'devnet', status: 'ok', matchSource: matchReadApi ? 'postgres' : 'registry' });
+      const pause = matchReadApi?.repository
+        ? await matchReadApi.repository.getPauseState().catch(() => ({ paused: false }))
+        : { paused: false };
+      return json(response, 200, {
+        service: 'feras-market-api',
+        cluster: 'devnet',
+        status: pause.paused ? 'paused' : 'ok',
+        paused: Boolean(pause.paused),
+        pauseMode: pause.mode || null,
+        pauseReason: pause.reason || null,
+        matchSource: matchReadApi ? 'postgres' : 'registry',
+      });
     }
     if (request.method === 'GET' && url.pathname === '/readyz') {
       if (!matchReadApi) return json(response, 503, { status: 'not-ready', reason: 'PostgreSQL match source is not configured' });
@@ -559,10 +593,16 @@ async function handle(request, response) {
         return json(response, 503, { status: 'not-ready', reason: 'PostgreSQL is unavailable' });
       }
     }
+    if (matchReadApi && request.method === 'GET' && url.pathname === '/v1/leaderboard') {
+      return json(response, 200, await matchReadApi.leaderboard());
+    }
     if (matchReadApi && request.method === 'GET' && url.pathname === '/v1/matches') {
       const limit = Number(url.searchParams.get('limit') || 200);
+      const modeParam = url.searchParams.get('mode')?.toUpperCase();
+      const arenaMode = modeParam === 'AI' || modeParam === 'STOCKS' ? modeParam : null;
       const matches = await matchReadApi.list(url.searchParams.get('status'), {
         limit: Number.isFinite(limit) ? limit : 200,
+        arenaMode,
       });
       return json(response, 200, await enrichMarkets(matches));
     }
@@ -599,7 +639,8 @@ async function handle(request, response) {
         matchId: body.matchId,
         title: body.title,
         category: body.category || 'BENCHMARK',
-        countdownMinutes: Number(body.countdownMinutes || 15),
+        arenaMode: body.arenaMode === 'STOCKS' ? 'STOCKS' : 'AI',
+        countdownMinutes: Number(body.countdownMinutes || 5),
         whiteAgentId: body.whiteAgentId,
         blackAgentId: body.blackAgentId,
         swapColors: body.swapColors === true,
@@ -639,6 +680,10 @@ async function handle(request, response) {
       if (!owner) throw Object.assign(new Error('owner query parameter is required'), { status: 400 });
       return json(response, 200, await betaService.status(owner));
     }
+    if (betaService && request.method === 'POST' && url.pathname === '/v1/beta/auto-grant') {
+      const body = await readBody(request);
+      return json(response, 200, await betaService.autoGrant(body));
+    }
     if (betaService && request.method === 'POST' && url.pathname === '/v1/beta/claim') {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -658,7 +703,12 @@ async function handle(request, response) {
       return json(response, 200, await betaService.submitSwap(body));
     }
     if (request.method === 'POST' && url.pathname === '/v1/positions/settlement/transaction') {
-      const instruction = await buildSettlementInstruction(await readBody(request));
+      const body = await readBody(request);
+      if (body?.chain === 'BASE') {
+        const { buildBaseSettlementTx } = require('../backend/src/base-positions');
+        return json(response, 200, await buildBaseSettlementTx(body));
+      }
+      const instruction = await buildSettlementInstruction(body);
       return json(response, 200, instruction);
     }
     if (url.pathname.startsWith('/v1/admin/')) {
@@ -668,20 +718,24 @@ async function handle(request, response) {
       }
       const repository = matchReadApi.repository;
       const pool = repository.pool;
-      const { listProfiles, createProfile, updateProfile, deleteProfile } = require('../backend/src/profiles');
+      const { listProfiles, createProfile, updateProfile, deleteProfile, getProfileSecrets } = require('../backend/src/profiles');
+      const { listAgentMemory, addAgentMemory, deleteAgentMemory } = require('../backend/src/agent-learning');
+      const { testLlmConnection } = require('../backend/src/llm-engine');
       const { listInvites, createInvites, revokeInvite, listTesters, setTesterBlocked } = require('../backend/src/invites');
 
       if (request.method === 'GET' && url.pathname === '/v1/admin/status') {
-        const [matches, invites, testers] = await Promise.all([
+        const [matches, invites, testers, pause] = await Promise.all([
           repository.listMatches(undefined, 500),
           listInvites(pool),
           listTesters(pool),
+          repository.getPauseState().catch(() => ({ paused: false, mode: 'drain', reason: null, pausedAt: null })),
         ]);
         const byStatus = matches.reduce((acc, row) => {
           acc[row.status] = (acc[row.status] || 0) + 1;
           return acc;
         }, {});
         return json(response, 200, {
+          pause,
           matches: { total: matches.length, byStatus },
           invites: {
             total: invites.length,
@@ -695,6 +749,26 @@ async function handle(request, response) {
             ? await betaService.status('11111111111111111111111111111111').then((s) => s.float).catch(() => null)
             : null,
         });
+      }
+
+      if (request.method === 'GET' && url.pathname === '/v1/admin/pause') {
+        return json(response, 200, await repository.getPauseState());
+      }
+
+      if (request.method === 'POST' && url.pathname === '/v1/admin/pause') {
+        const body = await readBody(request);
+        const state = await repository.setPauseState({
+          paused: body.paused !== undefined ? Boolean(body.paused) : true,
+          mode: body.mode === 'immediate' ? 'immediate' : 'drain',
+          reason: typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : null,
+          cancelScheduled: body.cancelScheduled === true,
+        });
+        return json(response, 200, state);
+      }
+
+      if (request.method === 'POST' && url.pathname === '/v1/admin/resume') {
+        const state = await repository.setPauseState({ paused: false });
+        return json(response, 200, state);
       }
 
       if (request.method === 'GET' && url.pathname === '/v1/admin/matches') {
@@ -749,7 +823,7 @@ async function handle(request, response) {
           matchId: body.matchId,
           title: body.title,
           category: body.category || 'BENCHMARK',
-          countdownMinutes: Number(body.countdownMinutes || 15),
+          countdownMinutes: Number(body.countdownMinutes || 5),
           whiteAgentId: body.whiteAgentId,
           blackAgentId: body.blackAgentId,
           swapColors: body.swapColors === true,
@@ -789,6 +863,37 @@ async function handle(request, response) {
       if (request.method === 'POST' && url.pathname === '/v1/admin/profiles') {
         return json(response, 201, await createProfile(pool, await readBody(request)));
       }
+      const profileTestAction = url.pathname.match(/^\/v1\/admin\/profiles\/([^/]+)\/test$/);
+      if (profileTestAction && request.method === 'POST') {
+        const id = decodeURIComponent(profileTestAction[1]);
+        const secrets = await getProfileSecrets(pool, id);
+        if (!secrets) return json(response, 404, { error: 'Profile not found' });
+        const result = await testLlmConnection({
+          provider: secrets.profile.engine?.provider,
+          model: secrets.profile.engine?.model,
+          apiKey: secrets.apiKey,
+        });
+        return json(response, 200, result);
+      }
+      const profileMemoryDelete = url.pathname.match(/^\/v1\/admin\/profiles\/([^/]+)\/memory\/(\d+)$/);
+      if (profileMemoryDelete && request.method === 'DELETE') {
+        return json(response, 200, await deleteAgentMemory(pool, decodeURIComponent(profileMemoryDelete[1]), Number(profileMemoryDelete[2])));
+      }
+      const profileMemoryAction = url.pathname.match(/^\/v1\/admin\/profiles\/([^/]+)\/memory$/);
+      if (profileMemoryAction) {
+        const id = decodeURIComponent(profileMemoryAction[1]);
+        if (request.method === 'GET') {
+          return json(response, 200, await listAgentMemory(pool, id));
+        }
+        if (request.method === 'POST') {
+          const body = await readBody(request);
+          return json(response, 201, await addAgentMemory(pool, {
+            profileId: id,
+            category: body.category || 'OPERATOR',
+            lesson: body.lesson,
+          }));
+        }
+      }
       const profileAction = url.pathname.match(/^\/v1\/admin\/profiles\/([^/]+)$/);
       if (profileAction) {
         const id = decodeURIComponent(profileAction[1]);
@@ -804,7 +909,7 @@ async function handle(request, response) {
         return json(response, 200, await listInvites(pool));
       }
       if (request.method === 'POST' && url.pathname === '/v1/admin/invites') {
-        const origin = process.env.FERAS_BETA_WEB_ORIGIN || 'https://dllxy64bv69x8.cloudfront.net';
+        const origin = process.env.FERAS_BETA_WEB_ORIGIN || 'https://ferascity.vercel.app';
         return json(response, 201, await createInvites(pool, await readBody(request), { origin }));
       }
       const inviteAction = url.pathname.match(/^\/v1\/admin\/invites\/([^/]+)\/revoke$/);
@@ -835,12 +940,22 @@ async function handle(request, response) {
     if (request.method === 'GET' && url.pathname === '/v1/positions') {
       const owner = url.searchParams.get('owner');
       if (!owner) throw new Error('owner query parameter is required');
+      if (url.searchParams.get('chain') === 'BASE' || /^0x[0-9a-fA-F]{40}$/.test(owner)) {
+        const { loadBaseOwnerPositions } = require('../backend/src/base-positions');
+        const baseMatches = matchReadApi ? await matchReadApi.list(undefined, { arenaMode: 'STOCKS' }) : [];
+        return json(response, 200, await loadBaseOwnerPositions(owner, baseMatches));
+      }
       return json(response, 200, await loadOwnerPositions(owner, registry));
     }
     if (request.method === 'POST' && url.pathname === '/v1/positions/transaction') {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
-      const instruction = await buildPositionInstruction(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if (body?.chain === 'BASE') {
+        const { buildBasePositionTx } = require('../backend/src/base-positions');
+        return json(response, 200, await buildBasePositionTx(body));
+      }
+      const instruction = await buildPositionInstruction(body);
       return json(response, 200, instruction);
     }
     return json(response, 404, { error: 'Not found' });
