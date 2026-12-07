@@ -2412,8 +2412,14 @@
           return found ? Math.max(max, Number(found[1])) : max;
         }, 0);
         const nextId = `gp-${String(maxRound + 1).padStart(3, '0')}`;
-        if (!$('arena-new-id').value) $('arena-new-id').value = nextId;
-        if (!$('arena-new-title').value) $('arena-new-title').value = `Grand Prix Round ${maxRound + 1}`;
+        const existingIds = new Set(arenaState.matches.map((m) => m.id));
+        const currentId = $('arena-new-id').value.trim();
+        if (!currentId || existingIds.has(currentId)) {
+          $('arena-new-id').value = nextId;
+          if (!$('arena-new-title').value || /^Grand Prix Round \d+$/i.test($('arena-new-title').value.trim())) {
+            $('arena-new-title').value = `Grand Prix Round ${maxRound + 1}`;
+          }
+        }
       }
 
       function renderHouseState() {
