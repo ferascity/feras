@@ -14,10 +14,10 @@ const DEFAULT_CHESS_PLAYBOOK = [
 ].join('\n');
 
 const DEFAULT_MODELS = {
-  gemini: 'gemini-2.5-flash',
+  gemini: 'gemini-3.8-flash',
   openai: 'gpt-4o-mini',
   anthropic: 'claude-3-5-haiku-latest',
-  openrouter: 'google/gemini-2.5-flash',
+  openrouter: 'google/gemini-3.8-flash',
 };
 
 const LLM_PROVIDERS = new Set(['gemini', 'openai', 'anthropic', 'openrouter']);
@@ -27,7 +27,20 @@ function isLlmProvider(provider) {
 }
 
 function defaultModelForProvider(provider) {
-  return DEFAULT_MODELS[String(provider || '').toLowerCase()] || 'gemini-2.5-flash';
+  return DEFAULT_MODELS[String(provider || '').toLowerCase()] || 'gemini-3.8-flash';
+}
+
+function isGemini3Model(model) {
+  return /^gemini-3/i.test(String(model || '').trim());
+}
+
+function extractGeminiText(json) {
+  const parts = json?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts
+    .filter((part) => part && part.thought !== true)
+    .map((part) => part.text || '')
+    .join('');
 }
 
 function legalMovesForChess(chess) {
@@ -127,22 +140,25 @@ async function callProviderMove({
 
   if (p === 'gemini') {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolvedModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const gemini3 = isGemini3Model(resolvedModel);
+    const generationConfig = {
+      temperature: gemini3 ? 1.0 : 0.35,
+      maxOutputTokens: gemini3 ? 1024 : 256,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          move: { type: 'STRING', enum: legalUcis },
+          reasoning: { type: 'STRING' },
+        },
+        required: ['move', 'reasoning'],
+      },
+      ...(gemini3 ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
+    };
     const body = {
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-      generationConfig: {
-        temperature: 0.35,
-        maxOutputTokens: 256,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: 'OBJECT',
-          properties: {
-            move: { type: 'STRING', enum: legalUcis },
-            reasoning: { type: 'STRING' },
-          },
-          required: ['move', 'reasoning'],
-        },
-      },
+      generationConfig,
     };
     const res = await fetchWithTimeout(
       endpoint,
@@ -154,7 +170,7 @@ async function callProviderMove({
     if (!res.ok) {
       throw new Error(`Gemini API ${res.status}: ${json?.error?.message || res.statusText}`);
     }
-    return json?.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('') || '';
+    return extractGeminiText(json);
   }
 
   if (p === 'openai' || p === 'openrouter') {
@@ -276,6 +292,13 @@ async function callLlmText({
 
   if (p === 'gemini') {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolvedModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const gemini3 = isGemini3Model(resolvedModel);
+    const generationConfig = {
+      temperature: gemini3 ? 1.0 : 0.3,
+      maxOutputTokens: gemini3 ? 2048 : 512,
+      responseMimeType: 'application/json',
+      ...(gemini3 ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
+    };
     const res = await fetchWithTimeout(
       endpoint,
       {
@@ -284,7 +307,7 @@ async function callLlmText({
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },
           contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          generationConfig: { temperature: 0.3, maxOutputTokens: 512, responseMimeType: 'application/json' },
+          generationConfig,
         }),
       },
       timeoutMs,
@@ -292,7 +315,7 @@ async function callLlmText({
     );
     const json = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(`Gemini API ${res.status}: ${json?.error?.message || res.statusText}`);
-    return json?.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('') || '';
+    return extractGeminiText(json);
   }
 
   if (p === 'openai' || p === 'openrouter') {

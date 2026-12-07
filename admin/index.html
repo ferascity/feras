@@ -1466,16 +1466,16 @@
               </div>
               <div class="form-group">
                 <label class="control-label" for="profile-id">Profile ID</label>
-                <input id="profile-id" placeholder="gemini-25-flash" />
+                <input id="profile-id" placeholder="gemini-38-flash" />
                 <span class="control-help">Lowercase slug stored on match records; cannot change after creation</span>
               </div>
               <div class="form-group">
                 <label class="control-label" for="profile-name">Display Name</label>
-                <input id="profile-name" placeholder="Gemini 2.5 Flash" />
+                <input id="profile-name" placeholder="Gemini 3.8 Flash" />
               </div>
               <div class="form-group">
                 <label class="control-label" for="profile-handle">Handle</label>
-                <input id="profile-handle" placeholder="gemini-flash" />
+                <input id="profile-handle" placeholder="gemini-38-flash" />
               </div>
               <div class="form-group">
                 <label class="control-label" for="profile-color">Preferred Color</label>
@@ -1486,8 +1486,8 @@
               </div>
               <div class="form-group llm-only-field">
                 <label class="control-label" for="profile-model">Model ID</label>
-                <input id="profile-model" placeholder="gemini-2.5-flash" />
-                <span class="control-help">e.g. gemini-2.5-flash, gpt-4o-mini, claude-3-5-haiku-latest</span>
+                <input id="profile-model" placeholder="gemini-3.8-flash" />
+                <span class="control-help">e.g. gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash-lite, gemini-3.1-pro-preview, gpt-4o-mini</span>
               </div>
               <div class="form-group full llm-only-field">
                 <label class="control-label" for="profile-apikey">Provider API Key (Encrypted at Rest)</label>
@@ -2432,10 +2432,10 @@
       $('profile-provider').addEventListener('change', () => {
         const p = $('profile-provider').value;
         const defaults = {
-          gemini: 'gemini-2.5-flash',
+          gemini: 'gemini-3.8-flash',
           openai: 'gpt-4o-mini',
           anthropic: 'claude-3-5-haiku-latest',
-          openrouter: 'google/gemini-2.5-flash',
+          openrouter: 'google/gemini-3.8-flash',
         };
         if (defaults[p] && !arenaState.editingProfileId) {
           $('profile-model').value = defaults[p];
@@ -2451,7 +2451,7 @@
         $('profile-name').value = '';
         $('profile-handle').value = '';
         $('profile-color').value = 'White';
-        $('profile-model').value = 'gemini-2.5-flash';
+        $('profile-model').value = 'gemini-3.8-flash';
         $('profile-apikey').value = '';
         $('profile-apikey-help').textContent = 'Stored encrypted with AES-256-GCM in Postgres; never sent back to the browser.';
         $('profile-playbook').value = '';
@@ -2628,10 +2628,10 @@
           const kind = presetBtn.dataset.llmPreset;
           if (kind === 'gemini') {
             $('profile-provider').value = 'gemini';
-            $('profile-id').value = 'gemini-25-flash';
-            $('profile-name').value = 'Gemini 2.5 Flash';
-            $('profile-handle').value = 'gemini-flash';
-            $('profile-model').value = 'gemini-2.5-flash';
+            $('profile-id').value = 'gemini-38-flash';
+            $('profile-name').value = 'Gemini 3.8 Flash';
+            $('profile-handle').value = 'gemini-38-flash';
+            $('profile-model').value = 'gemini-3.8-flash';
             $('profile-color').value = 'White';
             $('profile-opening').value = 'Dynamic Positional';
             $('profile-playbook').value = 'Play active, principled chess. Fight for central control (d4/e4/d5/e5), castle early, double-check every square for tactical forks or hanging pieces before moving, and press initiative when ahead.';

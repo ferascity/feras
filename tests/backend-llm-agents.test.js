@@ -89,7 +89,7 @@ test('LlmChessEngine injects playbook + learned skills and enforces legal moves 
 
   const engine = new LlmChessEngine({
     provider: 'gemini',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.8-flash',
     apiKey: 'fake-gemini-key',
     playbook: 'Play sharp tactical gambits.',
     lessons: ['Never leave your back rank undefended.'],
@@ -101,11 +101,13 @@ test('LlmChessEngine injects playbook + learned skills and enforces legal moves 
   assert.equal(result.reasoning, 'Claim central space and open diagonals.');
   assert.equal(result.illegalAttempts, 0);
 
-  // Verify playbook & learned skill reached systemInstruction and legal enum was enforced
+  // Verify playbook & learned skill reached systemInstruction and legal enum + Gemini 3 thinkingConfig were enforced
   const sysText = capturedBody.systemInstruction.parts[0].text;
   assert.match(sysText, /Play sharp tactical gambits/);
   assert.match(sysText, /Never leave your back rank undefended/);
   assert.ok(capturedBody.generationConfig.responseSchema.properties.move.enum.includes('e2e4'));
+  assert.deepEqual(capturedBody.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
+  assert.equal(capturedBody.generationConfig.maxOutputTokens, 1024);
 });
 
 test('LlmChessEngine retries on illegal move and tracks illegalAttempts', async () => {
@@ -187,12 +189,12 @@ test('parseProfile accepts LLM providers with playbook and API key', () => {
 
   const parsed = parseProfile({
     id: 'gemini-flash-blitz',
-    name: 'Gemini Flash',
+    name: 'Gemini 3.8 Flash',
     handle: 'gemini-flash',
     color: 'White',
     engine: {
       provider: 'gemini',
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.8-flash',
     },
     opening: { name: 'Aggressive Gambit', moves: [] },
     playbook: 'Castle early and attack the kingside.',
@@ -201,7 +203,7 @@ test('parseProfile accepts LLM providers with playbook and API key', () => {
 
   assert.equal(parsed.id, 'gemini-flash-blitz');
   assert.equal(parsed.engine.provider, 'gemini');
-  assert.equal(parsed.engine.model, 'gemini-2.5-flash');
+  assert.equal(parsed.engine.model, 'gemini-3.8-flash');
   assert.equal(parsed.playbook, 'Castle early and attack the kingside.');
   assert.equal(parsed.apiKey, 'AIza-secret-test-key');
 });
