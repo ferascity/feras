@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } = require('@coral-xyz/anchor').web3;
 const { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } = require('@solana/spl-token');
+const { configuredHouseLiquidity, inspectMarketPools } = require('./house-liquidity');
 
 const CONFIG_SEED = Buffer.from('config');
 const MARKET_SEED = Buffer.from('market');
@@ -29,6 +30,40 @@ class DevnetMarketSigner {
     this.platform = loadKeypair(process.env.FERAS_AUTOMATION_PLATFORM_KEYPAIR_PATH, 'FERAS_AUTOMATION_PLATFORM_KEYPAIR_PATH');
     this.settlement = loadKeypair(process.env.FERAS_AUTOMATION_SETTLEMENT_KEYPAIR_PATH, 'FERAS_AUTOMATION_SETTLEMENT_KEYPAIR_PATH');
     if (!this.platform.publicKey.equals(new PublicKey(required('FERAS_PLATFORM_AUTHORITY'))) || !this.settlement.publicKey.equals(new PublicKey(required('FERAS_SETTLEMENT_AUTHORITY')))) throw new Error('Automation signer addresses do not match configured Devnet authorities');
+    this.house = configuredHouseLiquidity({
+      connection: this.connection,
+      programId: this.programId,
+      mint: this.mint,
+    });
+    if (this.house) {
+      process.stdout.write(
+        `[HouseLiquidity] Enabled for ${this.house.address} ($${this.house.seedUsdc} USDC seed per market)\n`,
+      );
+    }
+  }
+
+  async lookupMatchElos(match) {
+    try {
+      const board = await this.repository.getLeaderboard();
+      const byId = new Map((board?.models || []).map((m) => [m.id, m.elo]));
+      return {
+        whiteElo: byId.get(match.white_profile?.id) ?? 1500,
+        blackElo: byId.get(match.black_profile?.id) ?? 1500,
+      };
+    } catch {
+      return { whiteElo: 1500, blackElo: 1500 };
+    }
+  }
+
+  async reclaimHouseAfterFinish(match, addresses, { kind, winningOutcomeIndex = null }) {
+    if (!this.house) return;
+    try {
+      await this.house.reclaimFromMarket(match, addresses, { kind, winningOutcomeIndex });
+    } catch (error) {
+      process.stderr.write(
+        `[HouseLiquidity] Auto-${kind} failed for ${match.id}: ${error instanceof Error ? error.message : error}\n`,
+      );
+    }
   }
 
   addresses(matchId) {
@@ -42,8 +77,53 @@ class DevnetMarketSigner {
   async submit(command) {
     const match = await this.repository.getMatch(command.match_id);
     if (!match) throw new Error('Market command references a missing match');
+    const addresses = this.addresses(match.id);
+
+    // Option 3 safety net: if fewer than 2 outcomes hold bets (e.g. house wallet
+    // ran dry and only 1 side got backed), cancel instead of settling so solo
+    // bettors receive a 100% refund instead of losing 2% to protocol fees.
+    if (command.command_type === 'SETTLE') {
+      try {
+        const marketAccount = await this.connection.getAccountInfo(addresses.market, 'confirmed');
+        const pools = inspectMarketPools(marketAccount?.data);
+        if (pools?.isOneSided) {
+          const result = await this.send(this.build({ ...command, command_type: 'CANCEL' }, match), match);
+          await this.reclaimHouseAfterFinish(match, addresses, { kind: 'refund' });
+          return {
+            ...result,
+            error: 'One-sided market at settlement; cancelled automatically for 100% refunds.',
+          };
+        }
+      } catch {
+        // Proceed with normal settlement if inspection fails.
+      }
+    }
+
     try {
-      return await this.send(this.build(command, match), match);
+      const res = await this.send(this.build(command, match), match);
+
+      // Option 1: Auto-seed newly created markets with Elo-weighted house liquidity.
+      if (command.command_type === 'CREATE' && this.house) {
+        try {
+          const elos = await this.lookupMatchElos(match);
+          await this.house.seedMarket(match, addresses, elos);
+        } catch (seedErr) {
+          process.stderr.write(
+            `[HouseLiquidity] Auto-seed failed for ${match.id}: ${seedErr instanceof Error ? seedErr.message : seedErr}\n`,
+          );
+        }
+      }
+
+      if (command.command_type === 'SETTLE') {
+        await this.reclaimHouseAfterFinish(match, addresses, {
+          kind: 'claim',
+          winningOutcomeIndex: outcome(command.payload.result),
+        });
+      } else if (command.command_type === 'CANCEL') {
+        await this.reclaimHouseAfterFinish(match, addresses, { kind: 'refund' });
+      }
+
+      return res;
     } catch (error) {
       // An operator can force a result before the scheduled lock, or the lock
       // command can lag behind settlement. Lock first, then retry the settle.
@@ -54,12 +134,17 @@ class DevnetMarketSigner {
           [match.id],
         );
         const result = await this.send(this.build(command, match), match);
+        await this.reclaimHouseAfterFinish(match, addresses, {
+          kind: 'claim',
+          winningOutcomeIndex: outcome(command.payload.result),
+        });
         return { ...result, error: 'Market was still open at settlement; locked automatically before settling.' };
       }
       // A market cannot be settled unless the winning outcome holds positions.
       // Cancelling instead enables refunds for everyone who did take a position.
       if (command.command_type === 'SETTLE' && error.customCode === NO_WINNING_POOL) {
         const result = await this.send(this.build({ ...command, command_type: 'CANCEL' }, match), match);
+        await this.reclaimHouseAfterFinish(match, addresses, { kind: 'refund' });
         return { ...result, error: 'No winning positions at settlement; market cancelled with refunds enabled.' };
       }
       throw error;

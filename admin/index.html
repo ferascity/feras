@@ -1343,6 +1343,19 @@
           </div>
         </div>
 
+        <div id="house-panel" class="pause-panel" style="margin-bottom: 14px; display: none;">
+          <div class="pause-panel-info">
+            <div class="pause-panel-head">
+              <span class="pause-panel-title">House Liquidity Wallet</span>
+              <span id="house-status-pill" class="status-pill live">ACTIVE</span>
+            </div>
+            <p id="house-status-desc" class="pause-panel-desc">Loading house liquidity balance…</p>
+          </div>
+          <div class="pause-panel-actions">
+            <button id="btn-copy-house" type="button" class="secondary">Copy Recharge Address</button>
+          </div>
+        </div>
+
         <div class="card">
           <div class="card-body">
             <p class="section-desc">
@@ -2381,13 +2394,16 @@
       }
 
       async function loadArena() {
-        const [matches, pause] = await Promise.all([
+        const [matches, pause, house] = await Promise.all([
           adminRequest('GET', '/api/arena/matches'),
           adminRequest('GET', '/api/arena/pause').catch(() => ({ paused: false, mode: 'drain' })),
+          adminRequest('GET', '/api/arena/house').catch(() => null),
         ]);
         arenaState.matches = matches;
         arenaState.pause = pause;
+        arenaState.house = house;
         renderPauseState();
+        renderHouseState();
         renderArena();
         // Suggest the next round id/title so an operator can create a match
         // without having to look up the current counter.
@@ -2398,6 +2414,33 @@
         const nextId = `gp-${String(maxRound + 1).padStart(3, '0')}`;
         if (!$('arena-new-id').value) $('arena-new-id').value = nextId;
         if (!$('arena-new-title').value) $('arena-new-title').value = `Grand Prix Round ${maxRound + 1}`;
+      }
+
+      function renderHouseState() {
+        const panel = $('house-panel');
+        const house = arenaState.house;
+        if (!panel || !house || !house.configured) {
+          if (panel) panel.style.display = 'none';
+          return;
+        }
+        panel.style.display = '';
+        const pill = $('house-status-pill');
+        const desc = $('house-status-desc');
+        if (house.lowBalance) {
+          pill.textContent = 'LOW FLOAT';
+          pill.className = 'status-pill paused';
+        } else {
+          pill.textContent = `AUTO-SEED $${house.seedUsdc}`;
+          pill.className = 'status-pill live';
+        }
+        desc.textContent = `Balance: $${Number(house.usdcBalance).toLocaleString()} test-USDC · ${house.solBalance} SOL · Address: ${house.address} (auto-claims winnings back after each match)`;
+        $('btn-copy-house').onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(house.address);
+            $('btn-copy-house').textContent = 'Copied!';
+            setTimeout(() => { $('btn-copy-house').textContent = 'Copy Recharge Address'; }, 1600);
+          } catch {}
+        };
       }
 
       async function loadProfiles() {

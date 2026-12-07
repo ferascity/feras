@@ -772,6 +772,39 @@ async function handle(request, response) {
         });
       }
 
+      if (request.method === 'GET' && url.pathname === '/v1/admin/house') {
+        const address = (process.env.FERAS_HOUSE_ADDRESS || '').trim();
+        const seedUsdc = Number(process.env.FERAS_HOUSE_SEED_USDC ?? 50);
+        if (!address) {
+          return json(response, 200, {
+            configured: false,
+            address: null,
+            solBalance: 0,
+            usdcBalance: 0,
+            seedUsdc,
+            lowBalance: true,
+          });
+        }
+        const mint = asPublicKey(required('FERAS_DEVNET_USDC_MINT'), 'FERAS_DEVNET_USDC_MINT');
+        const pk = asPublicKey(address, 'FERAS_HOUSE_ADDRESS');
+        const connection = new Connection(RPC_URL, 'confirmed');
+        const ata = getAssociatedTokenAddressSync(mint, pk, false, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
+        const [lamports, tokenBal] = await Promise.all([
+          connection.getBalance(pk, 'confirmed').catch(() => 0),
+          connection.getTokenAccountBalance(ata, 'confirmed').catch(() => null),
+        ]);
+        const solBalance = Number((lamports / 1e9).toFixed(4));
+        const usdcBalance = tokenBal ? Number(tokenBal.value.uiAmount || 0) : 0;
+        return json(response, 200, {
+          configured: true,
+          address,
+          solBalance,
+          usdcBalance,
+          seedUsdc,
+          lowBalance: usdcBalance < seedUsdc * 2 || solBalance < 0.05,
+        });
+      }
+
       if (request.method === 'GET' && url.pathname === '/v1/admin/pause') {
         return json(response, 200, await repository.getPauseState());
       }
