@@ -162,6 +162,13 @@ function marketStats(data, feeBps) {
   return {
     status,
     poolVolumeUsdc: totalPool / 1_000_000,
+    poolBreakdown: {
+      whiteUsdc: Number((pools[0] / 1_000_000).toFixed(2)),
+      drawUsdc: Number((pools[1] / 1_000_000).toFixed(2)),
+      blackUsdc: Number((pools[2] / 1_000_000).toFixed(2)),
+      totalUsdc: Number((totalPool / 1_000_000).toFixed(2)),
+      feeBps: Number(feeBps || 200),
+    },
     marketEstimates: {
       whiteMultiplier: multiplier(pools[0]),
       drawMultiplier: multiplier(pools[1]),
@@ -202,6 +209,7 @@ async function enrichMarkets(matches) {
       const stats = match?.marketAddress ? byAddress.get(match.marketAddress) : null;
       if (!stats) continue;
       match.poolVolumeUsdc = stats.poolVolumeUsdc;
+      match.poolBreakdown = stats.poolBreakdown;
       match.marketEstimates = stats.marketEstimates;
       match.marketStatus = ['OPEN', 'LOCKED', 'SETTLED', 'CANCELLED', 'CLOSED'][stats.status] || 'UNKNOWN';
     }
@@ -311,7 +319,12 @@ async function buildPositionInstruction(body) {
     TOKEN_PROGRAM_ID,
     ASSOCIATED_TOKEN_PROGRAM_ID,
   );
-  const ownerTokenBalance = await connection.getTokenAccountBalance(ownerToken, 'confirmed');
+  let ownerTokenBalance;
+  try {
+    ownerTokenBalance = await connection.getTokenAccountBalance(ownerToken, 'confirmed');
+  } catch {
+    throw new Error('Connected wallet has no Devnet test-USDC account yet. Sign in or claim starter credits on Profile.');
+  }
   if (BigInt(ownerTokenBalance.value.amount) < amount) {
     throw new Error('Connected wallet does not have enough Devnet USDC');
   }
@@ -436,10 +449,18 @@ async function loadOwnerPositions(ownerAddress, registry) {
         resolvedOutcome === outcome && nowSeconds <= claimDeadline;
       const canRefund =
         !claimed && !refunded && marketStatus === 3;
-      const latestSignature = await connection.getSignaturesForAddress(pubkey, { limit: 1 });
+      const latestSignature = await connection.getSignaturesForAddress(pubkey, { limit: 1 }).catch(() => []);
       const signature = latestSignature[0];
       const multiplierKey = `${outcome.toLowerCase()}Multiplier`;
       const estimatedMultiplier = Number(stats?.marketEstimates?.[multiplierKey] || 0);
+      const stakeUsdc = Number(amountBaseUnits) / 1_000_000;
+      const settledPayoutUsdc = Number(payoutBaseUnits) / 1_000_000;
+      const estimatedReturnUsdc =
+        status === 'ACTIVE'
+          ? Number((stakeUsdc * estimatedMultiplier).toFixed(2))
+          : status === 'CANCELLED' || status === 'REFUNDED'
+            ? stakeUsdc
+            : settledPayoutUsdc;
       return {
         id: pubkey.toBase58(),
         matchId: match.id,
@@ -447,10 +468,10 @@ async function loadOwnerPositions(ownerAddress, registry) {
         selectedAgentId: outcome === 'WHITE' ? match.whiteAgent?.id || '' : outcome === 'BLACK' ? match.blackAgent?.id || '' : '',
         selectedAgentName: outcome === 'WHITE' ? match.whiteAgent?.name || 'White' : outcome === 'BLACK' ? match.blackAgent?.name || 'Black' : 'Draw',
         outcome,
-        stakeUsdc: Number(amountBaseUnits) / 1_000_000,
+        stakeUsdc,
         estimatedMultiplier,
-        estimatedReturnUsdc: Number(payoutBaseUnits) / 1_000_000,
-        payoutUsdc: Number(payoutBaseUnits) / 1_000_000,
+        estimatedReturnUsdc,
+        payoutUsdc: settledPayoutUsdc,
         status,
         claimed,
         refunded,
