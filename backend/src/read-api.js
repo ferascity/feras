@@ -1,11 +1,19 @@
 const { verifyTranscript } = require('./canonical');
 
-function agent(profile, color, matchId) {
+function agent(profile, color, matchId, statsById = null) {
   const provider = profile.engine?.provider || 'stockfish';
   const isLlm = provider !== 'stockfish';
+  const standing = statsById?.get(profile?.id) || null;
+  const elo = standing && Number.isFinite(Number(standing.elo)) ? Number(standing.elo) : 1500;
+  const peakElo = standing && Number.isFinite(Number(standing.peakElo)) ? Number(standing.peakElo) : elo;
+  const totalMatches = standing ? Number(standing.matches || 0) : 0;
+  const wins = standing ? Number(standing.wins || 0) : 0;
+  const losses = standing ? Number(standing.losses || 0) : 0;
+  const draws = standing ? Number(standing.draws || 0) : 0;
+  const winRate = standing ? Number(standing.winRate || 0) : 0;
   return {
     id: profile.id, name: profile.name, handle: profile.handle, badgeEmoji: color === 'White' ? 'W' : 'B', tier: isLlm ? 'LLM' : 'ENGINE', status: 'IN_MATCH',
-    stats: { elo: 0, peakElo: 0, totalMatches: 0, wins: 0, losses: 0, draws: 0, winRate: 0, avgMoveTimeSec: 0, aggressionScore: 0, accuracyPercent: 0, favoredOpening: profile.opening?.name || (isLlm ? 'Custom Playbook' : 'Stockfish'), eloHistory: [] },
+    stats: { elo, peakElo, totalMatches, wins, losses, draws, winRate, avgMoveTimeSec: 0, aggressionScore: 0, accuracyPercent: 0, favoredOpening: profile.opening?.name || (isLlm ? 'Custom Playbook' : 'Stockfish'), eloHistory: [] },
     architecture: {
       baseModel: profile.engine?.model || profile.engine?.name || 'Stockfish',
       parameters: isLlm ? String(provider).toUpperCase() : `Skill ${profile.engine?.skillLevel ?? 'unknown'}`,
@@ -51,7 +59,7 @@ function serializeMoves(moves) {
  * of them for every match produced a 12 MB response. Replays are fetched
  * lazily per selected match through /v1/matches/:id/replay.
  */
-function serializeMatch(match, moves = null) {
+function serializeMatch(match, moves = null, { statsById = null, viewerCount = 0 } = {}) {
   const status = match.status === 'SCHEDULED' ? 'UPCOMING' : match.status === 'COMPLETED' || match.status === 'ABORTED' ? 'COMPLETED' : 'LIVE';
   const moveList = Array.isArray(moves) ? moves : null;
   return {
@@ -59,12 +67,12 @@ function serializeMatch(match, moves = null) {
     arenaMode: match.arena_mode || 'AI',
     chain: match.chain || 'SOLANA',
     status,
-    whiteAgent: agent(match.white_profile, 'White', match.id), blackAgent: agent(match.black_profile, 'Black', match.id),
+    whiteAgent: agent(match.white_profile, 'White', match.id, statsById), blackAgent: agent(match.black_profile, 'Black', match.id, statsById),
     currentPly: match.current_ply,
     moveCount: moveList ? moveList.length : Number(match.current_ply || 0),
     totalPlies: match.status === 'COMPLETED' ? match.current_ply : undefined,
     timeControl: `${Math.floor(Number(match.white_clock_ms) / 60000)}+${Math.floor(Number(match.increment_ms) / 1000)}`,
-    viewerCount: 0, poolVolumeUsdc: 0,
+    viewerCount: Math.max(0, Number(viewerCount || 0)), poolVolumeUsdc: 0,
     marketEstimates: { whiteMultiplier: 0, drawMultiplier: 0, blackMultiplier: 0 },
     currentFen: match.current_fen, startedAt: match.started_at, evalScore: Number(match.current_eval_centipawns || 0) / 100,
     engineAnalysis: match.current_analysis || [],
@@ -82,16 +90,46 @@ function serializeMatch(match, moves = null) {
   };
 }
 
-function createReadApi(repository) {
+function createReadApi(repository, { getViewerCount = null, statsCacheTtlMs = 15_000 } = {}) {
+  let statsCache = { at: 0, map: null };
+
+  async function getStatsById() {
+    if (typeof repository?.getLeaderboard !== 'function') return null;
+    const now = Date.now();
+    if (statsCache.map && now - statsCache.at < statsCacheTtlMs) {
+      return statsCache.map;
+    }
+    try {
+      const board = await repository.getLeaderboard();
+      const map = new Map((board?.models || []).map((model) => [model.id, model]));
+      statsCache = { at: now, map };
+      return map;
+    } catch {
+      return statsCache.map;
+    }
+  }
+
+  const viewersFor = (matchId) => (typeof getViewerCount === 'function' ? Number(getViewerCount(matchId) || 0) : 0);
+
   return {
     repository,
     async list(status, { limit = 200, arenaMode = null } = {}) {
-      const matches = await repository.listMatches(status === 'LIVE' ? 'LIVE' : status === 'UPCOMING' ? 'SCHEDULED' : status === 'COMPLETED' ? 'COMPLETED' : undefined, limit, arenaMode);
+      const [matches, statsById] = await Promise.all([
+        repository.listMatches(status === 'LIVE' ? 'LIVE' : status === 'UPCOMING' ? 'SCHEDULED' : status === 'COMPLETED' ? 'COMPLETED' : undefined, limit, arenaMode),
+        getStatsById(),
+      ]);
       // ABORTED rows are scheduler artifacts (a round that never got a market).
       // They have no moves and no on-chain market, so they are not listed.
-      return matches.filter((match) => match.status !== 'ABORTED').map((match) => serializeMatch(match));
+      return matches
+        .filter((match) => match.status !== 'ABORTED')
+        .map((match) => serializeMatch(match, null, { statsById, viewerCount: viewersFor(match.id) }));
     },
-    async get(id) { const match = await repository.getMatch(id); return match ? serializeMatch(match, await repository.getMoves(id)) : null; },
+    async get(id) {
+      const match = await repository.getMatch(id);
+      if (!match) return null;
+      const [moves, statsById] = await Promise.all([repository.getMoves(id), getStatsById()]);
+      return serializeMatch(match, moves, { statsById, viewerCount: viewersFor(match.id) });
+    },
     async replay(id) { const match = await repository.getMatch(id); return match ? serializeMatch(match, await repository.getMoves(id)).replay : null; },
     async events(id, after) { return repository.getEvents(id, after); },
     async transcript(id) {
@@ -101,7 +139,11 @@ function createReadApi(repository) {
       return { matchId: id, storedTranscriptHash: match.transcript_hash, ...verifyTranscript(events, match.transcript_hash), events };
     },
     async ready() { await repository.ping(); return { status: 'ok', matchSource: 'postgres' }; },
-    async leaderboard() { return repository.getLeaderboard(); },
+    async leaderboard() {
+      const board = await repository.getLeaderboard();
+      statsCache = { at: Date.now(), map: new Map((board?.models || []).map((model) => [model.id, model])) };
+      return board;
+    },
   };
 }
 

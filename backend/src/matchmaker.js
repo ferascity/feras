@@ -3,8 +3,15 @@ const { MatchRepository } = require('./repository');
 const { INITIAL_FEN } = require('./match-runner');
 const { nextTranscriptHash, GENESIS_HASH } = require('./canonical');
 const { loadRosterFromPool } = require('./profiles');
+const { isLlmProvider } = require('./llm-engine');
 const { readStockRoster } = require('./stock-feed');
 const { nextGrandPrixNumber, pairingForIndex } = require('./pairing');
+
+function selectMatchmakingRoster(roster, { llmOnly = false } = {}) {
+  if (!llmOnly) return roster;
+  const llmProfiles = roster.filter((profile) => isLlmProvider(profile?.engine?.provider));
+  return llmProfiles.length >= 2 ? llmProfiles : roster;
+}
 
 function option(name) {
   const index = process.argv.indexOf(`--${name}`);
@@ -22,6 +29,7 @@ async function autoPairMatch({
   whiteAgentId = null,
   blackAgentId = null,
   swapColors = false,
+  llmOnly = false,
   baseTimeMs = 180_000,
   incrementMs = 2_000,
 } = {}) {
@@ -30,18 +38,28 @@ async function autoPairMatch({
   try {
     const existing = await repository.listMatches(undefined, 200, arenaMode);
     const roster = arenaMode === 'STOCKS' ? readStockRoster() : await loadRosterFromPool(repository.pool);
+    const pairingRoster = arenaMode === 'STOCKS' ? roster : selectMatchmakingRoster(roster, { llmOnly });
     const nextNum = arenaMode === 'STOCKS'
       ? (await repository.maxStocksNumber()) + 1
       : Math.max(nextGrandPrixNumber(existing), (await repository.maxGrandPrixNumber()) + 1);
     const prefix = arenaMode === 'STOCKS' ? 'stocks' : 'gp';
     const finalId = matchId || `${prefix}-${String(nextNum).padStart(3, '0')}`;
-    const rotation = pairingForIndex(roster, nextNum - 1, { swapColors });
+    const rotation = pairingForIndex(pairingRoster, nextNum - 1, { swapColors });
     let white = whiteAgentId ? roster.find((profile) => profile.id === whiteAgentId) : rotation.white;
     let black = blackAgentId ? roster.find((profile) => profile.id === blackAgentId) : rotation.black;
     if (!white || !black) throw new Error('Requested pairing references an unknown agent profile');
     if (white.id === black.id) throw new Error('A match needs two different agent profiles');
 
-    const finalTitle = title || (arenaMode === 'STOCKS' ? `${white.name} vs ${black.name}` : `Grand Prix Round ${nextNum}`);
+    const isLlmMatch = arenaMode === 'AI'
+      && isLlmProvider(white.engine?.provider)
+      && isLlmProvider(black.engine?.provider);
+    const finalTitle = title || (
+      arenaMode === 'STOCKS'
+        ? `${white.name} vs ${black.name}`
+        : isLlmMatch
+          ? `${white.name} vs ${black.name}`
+          : `Grand Prix Round ${nextNum}`
+    );
     const finalCategory = arenaMode === 'STOCKS' ? 'STOCKS' : category;
 
     white = { ...white, color: 'White' };
@@ -110,4 +128,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { autoPairMatch };
+module.exports = { autoPairMatch, selectMatchmakingRoster };

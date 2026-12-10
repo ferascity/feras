@@ -131,10 +131,12 @@ async function main() {
             const { autoPairMatch } = require('./matchmaker');
             const configuredMinutes = Number(process.env.FERAS_AUTO_PAIR_MINUTES || 5);
             const countdownMinutes = configuredMinutes > 0 ? Math.min(configuredMinutes, 5) : 5;
+            const llmOnly = process.env.FERAS_AUTO_PAIR_LLM_ONLY === 'true';
             const paired = await autoPairMatch({
               databaseUrl: process.env.FERAS_DATABASE_URL,
               arenaMode: 'AI',
               countdownMinutes,
+              llmOnly,
             });
             process.stdout.write(`[AutoPair] Automatically staged ${paired.id} (${paired.title}) with betting open until ${paired.marketLockTime}\n`);
           }

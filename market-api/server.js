@@ -21,13 +21,18 @@ const PORT = Number(process.env.PORT || 8787);
 const RPC_URL = process.env.FERAS_SOLANA_RPC_URL || 'https://api.devnet.solana.com';
 const REGISTRY_PATH = process.env.FERAS_MARKET_REGISTRY_PATH || 'config/devnet-markets.json';
 const ADMIN_TOKEN = (process.env.FERAS_ADMIN_TOKEN || '').trim();
+const activeViewers = new Map();
 let matchReadApi = null;
 let betaService = null;
+
+function getViewerCount(matchId) {
+  return activeViewers.get(matchId) || 0;
+}
 
 if (process.env.FERAS_DATABASE_URL) {
   const { MatchRepository } = require('../backend/src/repository');
   const { createReadApi } = require('../backend/src/read-api');
-  matchReadApi = createReadApi(new MatchRepository(process.env.FERAS_DATABASE_URL));
+  matchReadApi = createReadApi(new MatchRepository(process.env.FERAS_DATABASE_URL), { getViewerCount });
 
   // The beta service is instantiated even without a treasury key so that
   // /v1/beta/status can explain that grants are disabled instead of 404ing.
@@ -222,9 +227,22 @@ async function enrichMarkets(matches) {
 async function streamEvents(request, response, api, matchId, after) {
   response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive' });
   response.write('retry: 2000\n\n');
+  activeViewers.set(matchId, (activeViewers.get(matchId) || 0) + 1);
   let lastSequence = after;
   let closed = false;
   let polling = false;
+  let decremented = false;
+  const cleanup = () => {
+    if (decremented) return;
+    decremented = true;
+    closed = true;
+    const nextCount = (activeViewers.get(matchId) || 1) - 1;
+    if (nextCount <= 0) activeViewers.delete(matchId);
+    else activeViewers.set(matchId, nextCount);
+    clearInterval(heartbeat);
+    clearInterval(poll);
+    response.end();
+  };
   const send = async () => {
     if (closed || polling) return;
     polling = true;
@@ -238,10 +256,11 @@ async function streamEvents(request, response, api, matchId, after) {
       response.write(`event: error\ndata: ${JSON.stringify({ error: error.message })}\n\n`);
     } finally { polling = false; }
   };
-  await send();
   const heartbeat = setInterval(() => { if (!closed) response.write(': keep-alive\n\n'); }, 15_000);
   const poll = setInterval(() => { void send(); }, 1_000);
-  request.once('close', () => { closed = true; clearInterval(heartbeat); clearInterval(poll); response.end(); });
+  request.once('close', cleanup);
+  response.once('close', cleanup);
+  await send();
 }
 
 function matchForId(registry, id) {
@@ -631,12 +650,16 @@ async function handle(request, response) {
       const existing = await matchReadApi.list();
       const { nextGrandPrixNumber, pairingForIndex } = require('../backend/src/pairing');
       const { loadRosterFromPool } = require('../backend/src/profiles');
+      const { selectMatchmakingRoster } = require('../backend/src/matchmaker');
       const roster = await loadRosterFromPool(matchReadApi.repository.pool);
+      const pairingRoster = selectMatchmakingRoster(roster, {
+        llmOnly: process.env.FERAS_AUTO_PAIR_LLM_ONLY === 'true',
+      });
       const nextNum = Math.max(
         nextGrandPrixNumber(existing),
         (await matchReadApi.repository.maxGrandPrixNumber()) + 1,
       );
-      const rotation = pairingForIndex(roster, nextNum - 1);
+      const rotation = pairingForIndex(pairingRoster, nextNum - 1);
       return json(response, 200, {
         suggestedId: `gp-${String(nextNum).padStart(3, '0')}`,
         suggestedTitle: `Grand Prix Round ${nextNum}`,
@@ -963,7 +986,7 @@ async function handle(request, response) {
         return json(response, 200, await listInvites(pool));
       }
       if (request.method === 'POST' && url.pathname === '/v1/admin/invites') {
-        const origin = process.env.FERAS_BETA_WEB_ORIGIN || 'https://ferascity.vercel.app';
+        const origin = process.env.FERAS_BETA_WEB_ORIGIN || 'https://feras.fun';
         return json(response, 201, await createInvites(pool, await readBody(request), { origin }));
       }
       const inviteAction = url.pathname.match(/^\/v1\/admin\/invites\/([^/]+)\/revoke$/);

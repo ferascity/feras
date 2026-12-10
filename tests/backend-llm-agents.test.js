@@ -13,6 +13,8 @@ const {
 } = require('../backend/src/llm-engine');
 const { findCriticalBlunders } = require('../backend/src/agent-learning');
 const { parseProfile } = require('../backend/src/profiles');
+const { createReadApi, serializeMatch } = require('../backend/src/read-api');
+const { selectMatchmakingRoster } = require('../backend/src/matchmaker');
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -206,4 +208,79 @@ test('parseProfile accepts LLM providers with playbook and API key', () => {
   assert.equal(parsed.engine.model, 'gemini-3.8-flash');
   assert.equal(parsed.playbook, 'Castle early and attack the kingside.');
   assert.equal(parsed.apiKey, 'AIza-secret-test-key');
+});
+
+test('read-api hydrates live Elo, winRate, default 1500 Elo, and live viewerCount', async () => {
+  const rawMatch = {
+    id: 'gp-400',
+    title: 'Gemini Flash vs Gemini Eight',
+    category: 'BENCHMARK',
+    arena_mode: 'AI',
+    chain: 'SOLANA',
+    status: 'LIVE',
+    white_profile: { id: 'gemini-flash', name: 'Gemini Flash', handle: 'gemini-flash', engine: { provider: 'gemini', model: 'gemini-3.8-flash' } },
+    black_profile: { id: 'gemini-eight', name: 'Gemini Eight', handle: 'gemini-eight', engine: { provider: 'gemini', model: 'gemini-3.8-flash' } },
+    current_ply: 12,
+    white_clock_ms: 180_000,
+    increment_ms: 2_000,
+    current_fen: START_FEN,
+    initial_fen: START_FEN,
+    started_at: new Date().toISOString(),
+    result: '*',
+  };
+
+  // Unranked agents default to 1500 Elo (never 0)
+  const fallbackSerialized = serializeMatch(rawMatch);
+  assert.equal(fallbackSerialized.whiteAgent.stats.elo, 1500);
+  assert.equal(fallbackSerialized.blackAgent.stats.elo, 1500);
+  assert.equal(fallbackSerialized.viewerCount, 0);
+
+  // Hydrated via createReadApi with leaderboard + live viewerCount
+  const api = createReadApi(
+    {
+      async listMatches() { return [rawMatch]; },
+      async getMatch() { return rawMatch; },
+      async getMoves() { return []; },
+      async getLeaderboard() {
+        return {
+          models: [
+            { id: 'gemini-flash', elo: 1523, peakElo: 1540, matches: 4, wins: 3, draws: 0, losses: 1, winRate: 75.0 },
+            { id: 'gemini-eight', elo: 1477, peakElo: 1500, matches: 4, wins: 1, draws: 0, losses: 3, winRate: 25.0 },
+          ],
+        };
+      },
+    },
+    { getViewerCount: (id) => (id === 'gp-400' ? 7 : 0) },
+  );
+
+  const [listed] = await api.list('LIVE');
+  assert.equal(listed.whiteAgent.stats.elo, 1523);
+  assert.equal(listed.whiteAgent.stats.winRate, 75);
+  assert.equal(listed.blackAgent.stats.elo, 1477);
+  assert.equal(listed.blackAgent.stats.winRate, 25);
+  assert.equal(listed.viewerCount, 7);
+
+  const fetched = await api.get('gp-400');
+  assert.equal(fetched.whiteAgent.stats.elo, 1523);
+  assert.equal(fetched.viewerCount, 7);
+});
+
+test('selectMatchmakingRoster filters to LLM profiles when llmOnly is true and falls back cleanly', () => {
+  const mixedRoster = [
+    { id: 'sf-1', engine: { provider: 'stockfish', skillLevel: 12 } },
+    { id: 'sf-2', engine: { provider: 'stockfish', skillLevel: 16 } },
+    { id: 'gemini-flash', engine: { provider: 'gemini', model: 'gemini-3.8-flash' } },
+    { id: 'claude-sonnet', engine: { provider: 'anthropic', model: 'claude-3-5-sonnet-latest' } },
+  ];
+
+  const llmOnly = selectMatchmakingRoster(mixedRoster, { llmOnly: true });
+  assert.deepEqual(llmOnly.map((p) => p.id), ['gemini-flash', 'claude-sonnet']);
+
+  const allRoster = selectMatchmakingRoster(mixedRoster, { llmOnly: false });
+  assert.equal(allRoster.length, 4);
+
+  // Fallback to full roster if fewer than 2 LLM profiles exist
+  const oneLlmRoster = mixedRoster.slice(0, 3);
+  const fallback = selectMatchmakingRoster(oneLlmRoster, { llmOnly: true });
+  assert.equal(fallback.length, 3);
 });

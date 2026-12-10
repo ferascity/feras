@@ -182,7 +182,7 @@ async function callProviderMove({
       Authorization: `Bearer ${apiKey}`,
       ...(p === 'openrouter'
         ? {
-            'HTTP-Referer': process.env.FERAS_BETA_WEB_ORIGIN || 'https://ferascity.vercel.app',
+            'HTTP-Referer': process.env.FERAS_BETA_WEB_ORIGIN || 'https://feras.fun',
             'X-Title': 'Feras AI Chess Arena',
           }
         : {}),
@@ -329,7 +329,7 @@ async function callLlmText({
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${apiKey}`,
-          ...(p === 'openrouter' ? { 'HTTP-Referer': 'https://ferascity.vercel.app', 'X-Title': 'Feras AI Chess Arena' } : {}),
+          ...(p === 'openrouter' ? { 'HTTP-Referer': process.env.FERAS_BETA_WEB_ORIGIN || 'https://feras.fun', 'X-Title': 'Feras AI Chess Arena' } : {}),
         },
         body: JSON.stringify({
           model: resolvedModel,
