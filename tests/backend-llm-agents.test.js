@@ -284,3 +284,43 @@ test('selectMatchmakingRoster filters to LLM profiles when llmOnly is true and f
   const fallback = selectMatchmakingRoster(oneLlmRoster, { llmOnly: true });
   assert.equal(fallback.length, 3);
 });
+
+test('LlmChessEngine uses max_completion_tokens + reasoning_effort and omits temperature for GPT-5/GPT-6 models', async () => {
+  let capturedBody = null;
+  const mockFetch = async (_url, options) => {
+    capturedBody = JSON.parse(options.body);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                move: 'e2e4',
+                reasoning: 'Seize central space immediately.',
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  };
+
+  const engine = new LlmChessEngine({
+    provider: 'openai',
+    model: 'gpt-6-luna',
+    apiKey: 'fake-openai-key',
+    fetchImpl: mockFetch,
+  });
+
+  const result = await engine.bestMoveWithAnalysis({ fen: START_FEN });
+  assert.equal(result.uci, 'e2e4');
+  assert.equal(capturedBody.model, 'gpt-6-luna');
+  assert.equal(capturedBody.max_completion_tokens, 1024);
+  assert.equal(capturedBody.reasoning_effort, 'low');
+  assert.equal(capturedBody.max_tokens, undefined);
+  assert.equal(capturedBody.temperature, undefined);
+  assert.equal(capturedBody.response_format.type, 'json_schema');
+  assert.ok(capturedBody.response_format.json_schema.schema.properties.move.enum.includes('e2e4'));
+});

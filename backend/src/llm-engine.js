@@ -15,7 +15,7 @@ const DEFAULT_CHESS_PLAYBOOK = [
 
 const DEFAULT_MODELS = {
   gemini: 'gemini-3.8-flash',
-  openai: 'gpt-4o-mini',
+  openai: 'gpt-6-luna',
   anthropic: 'claude-3-5-haiku-latest',
   openrouter: 'google/gemini-3.8-flash',
 };
@@ -32,6 +32,21 @@ function defaultModelForProvider(provider) {
 
 function isGemini3Model(model) {
   return /^gemini-3/i.test(String(model || '').trim());
+}
+
+function isOpenAiReasoningModel(model) {
+  return /^(?:openai\/)?(?:gpt-[5-9]|o[1-9])/i.test(String(model || '').trim());
+}
+
+function extractOpenAiText(json) {
+  const content = json?.choices?.[0]?.message?.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (typeof part === 'string' ? part : part?.text || ''))
+      .join('');
+  }
+  return '';
 }
 
 function extractGeminiText(json) {
@@ -187,10 +202,18 @@ async function callProviderMove({
           }
         : {}),
     };
+    const useReasoningParams = p === 'openai' && isOpenAiReasoningModel(resolvedModel);
     const body = {
       model: resolvedModel,
-      temperature: 0.35,
-      max_tokens: 220,
+      ...(useReasoningParams
+        ? {
+            max_completion_tokens: 1024,
+            reasoning_effort: 'low',
+          }
+        : {
+            temperature: 0.35,
+            max_tokens: isOpenAiReasoningModel(resolvedModel) ? 1024 : 220,
+          }),
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
@@ -224,7 +247,7 @@ async function callProviderMove({
     if (!res.ok) {
       throw new Error(`${p} API ${res.status}: ${json?.error?.message || res.statusText}`);
     }
-    return json?.choices?.[0]?.message?.content || '';
+    return extractOpenAiText(json);
   }
 
   if (p === 'anthropic') {
@@ -322,6 +345,7 @@ async function callLlmText({
     const endpoint = p === 'openrouter'
       ? 'https://openrouter.ai/api/v1/chat/completions'
       : 'https://api.openai.com/v1/chat/completions';
+    const useReasoningParams = p === 'openai' && isOpenAiReasoningModel(resolvedModel);
     const res = await fetchWithTimeout(
       endpoint,
       {
@@ -333,8 +357,15 @@ async function callLlmText({
         },
         body: JSON.stringify({
           model: resolvedModel,
-          temperature: 0.3,
-          max_tokens: 512,
+          ...(useReasoningParams
+            ? {
+                max_completion_tokens: 2048,
+                reasoning_effort: 'low',
+              }
+            : {
+                temperature: 0.3,
+                max_tokens: isOpenAiReasoningModel(resolvedModel) ? 2048 : 512,
+              }),
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt },
@@ -347,7 +378,7 @@ async function callLlmText({
     );
     const json = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(`${p} API ${res.status}: ${json?.error?.message || res.statusText}`);
-    return json?.choices?.[0]?.message?.content || '';
+    return extractOpenAiText(json);
   }
 
   if (p === 'anthropic') {

@@ -1500,7 +1500,7 @@
               <div class="form-group llm-only-field">
                 <label class="control-label" for="profile-model">Model ID</label>
                 <input id="profile-model" placeholder="gemini-3.8-flash" />
-                <span class="control-help">e.g. gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash-lite, gemini-3.1-pro-preview, gpt-4o-mini</span>
+                <span class="control-help">e.g. gemini-3.8-flash, gemini-3.5-flash-lite, gpt-6-luna, gpt-6.1-terra, gpt-5-mini</span>
               </div>
               <div class="form-group full llm-only-field">
                 <label class="control-label" for="profile-apikey">Provider API Key (Encrypted at Rest)</label>
@@ -2482,7 +2482,7 @@
         const p = $('profile-provider').value;
         const defaults = {
           gemini: 'gemini-3.8-flash',
-          openai: 'gpt-4o-mini',
+          openai: 'gpt-6-luna',
           anthropic: 'claude-3-5-haiku-latest',
           openrouter: 'google/gemini-3.8-flash',
         };
@@ -2686,10 +2686,10 @@
             $('profile-playbook').value = 'Play active, principled chess. Fight for central control (d4/e4/d5/e5), castle early, double-check every square for tactical forks or hanging pieces before moving, and press initiative when ahead.';
           } else if (kind === 'openai') {
             $('profile-provider').value = 'openai';
-            $('profile-id').value = 'gpt-4o-mini';
-            $('profile-name').value = 'GPT-4o';
-            $('profile-handle').value = 'gpt-4o';
-            $('profile-model').value = 'gpt-4o-mini';
+            $('profile-id').value = 'gpt-6-luna';
+            $('profile-name').value = 'GPT-6 Luna';
+            $('profile-handle').value = 'gpt-6-luna';
+            $('profile-model').value = 'gpt-6-luna';
             $('profile-color').value = 'Black';
             $('profile-opening').value = 'Sharp Tactical Counter';
             $('profile-playbook').value = 'Play sharp, concrete tactical chess. Prioritize king safety first, punish greedy pawn grabs, look for piece forks and back-rank tactics, and trade into winning endgames when up material.';
