@@ -795,12 +795,23 @@ async function handle(request, response) {
         });
       }
 
-      if (request.method === 'GET' && url.pathname === '/v1/admin/house') {
+      if ((request.method === 'GET' || request.method === 'POST') && url.pathname === '/v1/admin/house') {
         const address = (process.env.FERAS_HOUSE_ADDRESS || '').trim();
         const seedUsdc = Number(process.env.FERAS_HOUSE_SEED_USDC ?? 50);
+        let settings;
+        if (request.method === 'POST') {
+          const body = await readBody(request);
+          settings = await repository.setHouseLiquiditySettings({
+            enabled: Boolean(body?.enabled),
+          });
+        } else {
+          settings = await repository.getHouseLiquiditySettings().catch(() => ({ enabled: true, updatedAt: null }));
+        }
         if (!address) {
           return json(response, 200, {
             configured: false,
+            enabled: settings.enabled,
+            updatedAt: settings.updatedAt,
             address: null,
             solBalance: 0,
             usdcBalance: 0,
@@ -820,6 +831,8 @@ async function handle(request, response) {
         const usdcBalance = tokenBal ? Number(tokenBal.value.uiAmount || 0) : 0;
         return json(response, 200, {
           configured: true,
+          enabled: settings.enabled,
+          updatedAt: settings.updatedAt,
           address,
           solBalance,
           usdcBalance,

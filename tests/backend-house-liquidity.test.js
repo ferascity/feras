@@ -7,6 +7,7 @@ const { Keypair, PublicKey } = require('@coral-xyz/anchor').web3;
 const {
   computeEloSeedSplits,
   inspectMarketPools,
+  summarizeMarketPositions,
   buildPlacePositionInstruction,
   buildClaimInstruction,
 } = require('../backend/src/house-liquidity');
@@ -106,4 +107,40 @@ test('buildPlacePositionInstruction & buildClaimInstruction match feras_market l
   });
   assert.equal(refundIx.keys.length, 8);
   assert.notDeepEqual(refundIx.data, claimIx.data);
+});
+
+test('summarizeMarketPositions detects solo bettor even across multiple outcomes', () => {
+  const mkPosition = (owner, outcomeIndex, amountUnits) => {
+    const data = Buffer.alloc(91);
+    owner.toBuffer().copy(data, 40);
+    data[72] = outcomeIndex;
+    data.writeBigUInt64LE(BigInt(amountUnits), 73);
+    return { account: { data } };
+  };
+
+  const alice = Keypair.generate().publicKey;
+  const bob = Keypair.generate().publicKey;
+
+  // Alice alone bets on both White and Draw -> still only 1 unique bettor -> 100% refund
+  const soloHedged = summarizeMarketPositions([
+    mkPosition(alice, 0, 10_000_000),
+    mkPosition(alice, 1, 5_000_000),
+  ]);
+  assert.equal(soloHedged.positionCount, 2);
+  assert.equal(soloHedged.uniqueBettorCount, 1);
+  assert.equal(soloHedged.isSoloBettor, true);
+
+  // Alice and Bob both participate -> 2 unique bettors -> normal settlement
+  const multiBettor = summarizeMarketPositions([
+    mkPosition(alice, 0, 10_000_000),
+    mkPosition(bob, 2, 10_000_000),
+  ]);
+  assert.equal(multiBettor.positionCount, 2);
+  assert.equal(multiBettor.uniqueBettorCount, 2);
+  assert.equal(multiBettor.isSoloBettor, false);
+
+  // Empty market -> 0 bettors -> not solo
+  const empty = summarizeMarketPositions([]);
+  assert.equal(empty.uniqueBettorCount, 0);
+  assert.equal(empty.isSoloBettor, false);
 });

@@ -2,7 +2,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } = require('@coral-xyz/anchor').web3;
 const { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } = require('@solana/spl-token');
-const { configuredHouseLiquidity, inspectMarketPools } = require('./house-liquidity');
+const { configuredHouseLiquidity, countMarketBettors, inspectMarketPools } = require('./house-liquidity');
 
 const CONFIG_SEED = Buffer.from('config');
 const MARKET_SEED = Buffer.from('market');
@@ -79,19 +79,33 @@ class DevnetMarketSigner {
     if (!match) throw new Error('Market command references a missing match');
     const addresses = this.addresses(match.id);
 
-    // Option 3 safety net: if fewer than 2 outcomes hold bets (e.g. house wallet
-    // ran dry and only 1 side got backed), cancel instead of settling so solo
-    // bettors receive a 100% refund instead of losing 2% to protocol fees.
+    // Safety net: if fewer than 2 outcomes hold bets OR only 1 unique bettor
+    // participated in the game (e.g. house seeding is switched off in Admin),
+    // cancel instead of settling so the solo bettor receives a 100% refund
+    // with zero protocol fee.
     if (command.command_type === 'SETTLE') {
       try {
         const marketAccount = await this.connection.getAccountInfo(addresses.market, 'confirmed');
         const pools = inspectMarketPools(marketAccount?.data);
+        let cancelReason = null;
         if (pools?.isOneSided) {
+          cancelReason = 'One-sided market at settlement; cancelled automatically for 100% refunds.';
+        } else if (pools && pools.total > 0) {
+          const bettors = await countMarketBettors({
+            connection: this.connection,
+            programId: this.programId,
+            marketAddress: addresses.market,
+          });
+          if (bettors.isSoloBettor) {
+            cancelReason = 'Single bettor in match at settlement; cancelled automatically for 100% refund.';
+          }
+        }
+        if (cancelReason) {
           const result = await this.send(this.build({ ...command, command_type: 'CANCEL' }, match), match);
           await this.reclaimHouseAfterFinish(match, addresses, { kind: 'refund' });
           return {
             ...result,
-            error: 'One-sided market at settlement; cancelled automatically for 100% refunds.',
+            error: cancelReason,
           };
         }
       } catch {
@@ -102,11 +116,17 @@ class DevnetMarketSigner {
     try {
       const res = await this.send(this.build(command, match), match);
 
-      // Option 1: Auto-seed newly created markets with Elo-weighted house liquidity.
+      // Option 1: Auto-seed newly created markets with Elo-weighted house liquidity
+      // (only when enabled in Admin -> House Liquidity Settings).
       if (command.command_type === 'CREATE' && this.house) {
         try {
-          const elos = await this.lookupMatchElos(match);
-          await this.house.seedMarket(match, addresses, elos);
+          const houseSettings = await this.repository.getHouseLiquiditySettings().catch(() => ({ enabled: true }));
+          if (!houseSettings.enabled) {
+            process.stdout.write(`[HouseLiquidity] Auto-seed disabled by admin; skipping ${match.id}\n`);
+          } else {
+            const elos = await this.lookupMatchElos(match);
+            await this.house.seedMarket(match, addresses, elos);
+          }
         } catch (seedErr) {
           process.stderr.write(
             `[HouseLiquidity] Auto-seed failed for ${match.id}: ${seedErr instanceof Error ? seedErr.message : seedErr}\n`,

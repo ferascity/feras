@@ -69,6 +69,49 @@ function inspectMarketPools(marketData) {
 }
 
 /**
+ * Summarize on-chain Position accounts for a market to count unique bettor
+ * wallets. Used at settlement so that if only a single bettor participated in
+ * a game (even across multiple outcomes), the market cancels cleanly and gives
+ * them a 100% refund with zero protocol fee.
+ *
+ * Position layout (Anchor):
+ *   0..8   discriminator
+ *   8..40  market pubkey
+ *   40..72 owner pubkey
+ *   72     outcome index (u8)
+ *   73..81 amount (u64 LE)
+ */
+function summarizeMarketPositions(accounts) {
+  const owners = new Set();
+  let positionCount = 0;
+  for (const item of accounts || []) {
+    const data = item?.account?.data;
+    if (!data || data.length < 81) continue;
+    const amount = readU64Number(data, 73);
+    if (amount <= 0) continue;
+    positionCount += 1;
+    owners.add(new PublicKey(data.subarray(40, 72)).toBase58());
+  }
+  return {
+    positionCount,
+    uniqueBettorCount: owners.size,
+    isSoloBettor: owners.size === 1,
+  };
+}
+
+async function countMarketBettors({ connection, programId, marketAddress }) {
+  const marketKey = typeof marketAddress === 'string' ? marketAddress : marketAddress.toBase58();
+  const accounts = await connection.getProgramAccounts(programId, {
+    commitment: 'confirmed',
+    filters: [
+      { memcmp: { offset: 0, bytes: POSITION_DISCRIMINATOR.toString('base64'), encoding: 'base64' } },
+      { memcmp: { offset: 8, bytes: marketKey } },
+    ],
+  });
+  return summarizeMarketPositions(accounts);
+}
+
+/**
  * Split `seedUsdc` across White (0), Draw (1), and Black (2) proportional to
  * chess Elo fair probabilities (+35 Elo White first-move edge), guaranteeing at
  * least $1 on every outcome and exact base-unit sum.
@@ -403,6 +446,8 @@ module.exports = {
   configuredHouseLiquidity,
   computeEloSeedSplits,
   inspectMarketPools,
+  summarizeMarketPositions,
+  countMarketBettors,
   buildPlacePositionInstruction,
   buildClaimInstruction,
 };

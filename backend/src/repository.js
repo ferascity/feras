@@ -71,6 +71,34 @@ class MatchRepository {
     return { ...(await this.getPauseState()), cancelledMatches };
   }
 
+  async getHouseLiquiditySettings() {
+    await this._ensureSettingsTable();
+    const { rows } = await this.pool.query(
+      'SELECT value, updated_at FROM platform_settings WHERE key = $1',
+      ['house_liquidity'],
+    );
+    if (!rows[0] || !rows[0].value) {
+      return { enabled: true, updatedAt: null };
+    }
+    const val = rows[0].value;
+    return {
+      enabled: val.enabled !== false,
+      updatedAt: new Date(rows[0].updated_at).toISOString(),
+    };
+  }
+
+  async setHouseLiquiditySettings({ enabled } = {}) {
+    await this._ensureSettingsTable();
+    const payload = { enabled: Boolean(enabled) };
+    await this.pool.query(
+      `INSERT INTO platform_settings (key, value, updated_at)
+       VALUES ($1, $2, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      ['house_liquidity', payload],
+    );
+    return this.getHouseLiquiditySettings();
+  }
+
   async createMatch(match) {
     const client = await this.pool.connect();
     try {
