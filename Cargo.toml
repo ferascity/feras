@@ -1,5 +1,5 @@
 [workspace]
-members = ["programs/feras_market"]
+members = ["programs/feras_market", "programs/feras_er_arena"]
 resolver = "2"
 
 [profile.release]

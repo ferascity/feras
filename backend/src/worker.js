@@ -9,6 +9,7 @@ const { listAgentMemory, reflectAfterMatch } = require('./agent-learning');
 const { MarketCommandWorker, ManualReviewSigner } = require('./market-commands');
 const { configuredMarketSigner } = require('./market-chain');
 const { configuredBaseMarketSigner } = require('./market-chain-base');
+const { configuredMagicBlockEr } = require('./magicblock-er');
 
 const POLL_MS = Number(process.env.FERAS_WORKER_POLL_MS || 1_000);
 
@@ -54,8 +55,15 @@ async function automationBalanceEth() {
 async function main() {
   if (!process.env.FERAS_DATABASE_URL) throw new Error('FERAS_DATABASE_URL is required');
   const repository = new MatchRepository(process.env.FERAS_DATABASE_URL);
+  const erManager = configuredMagicBlockEr();
+  if (erManager) {
+    process.stdout.write(
+      `[MagicBlock ER] Enabled (program=${erManager.programId.toBase58()}, er=${erManager.erRpcUrl})\n`,
+    );
+  }
   const runner = new MatchRunner({
     repository,
+    erManager,
     engineFactory: async (engineConfig, fullProfile) => {
       if (isLlmProvider(engineConfig?.provider)) {
         const secrets = fullProfile?.id

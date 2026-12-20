@@ -29,9 +29,10 @@ function openingMove(profile, currentPly, chess) {
 }
 
 class MatchRunner {
-  constructor({ repository, engineFactory, now = () => Date.now() }) {
+  constructor({ repository, engineFactory, erManager = null, now = () => Date.now() }) {
     this.repository = repository;
     this.engineFactory = engineFactory;
+    this.erManager = erManager;
     this.now = now;
   }
 
@@ -123,7 +124,8 @@ class MatchRunner {
       ...(stockSnapshot ? { stockSnapshot } : {}),
     };
 
-    return this.repository.recordMove({
+    const eventHash = nextTranscriptHash(match.transcript_hash, event);
+    const updated = await this.repository.recordMove({
       matchId: match.id,
       expectedPly: Number(match.current_ply),
       move: {
@@ -148,36 +150,68 @@ class MatchRunner {
         stockSnapshot,
       },
       event,
-      eventHash: nextTranscriptHash(match.transcript_hash, event),
+      eventHash,
       complete: gameResult.result !== '*',
       result: gameResult.result,
       terminationReason: gameResult.reason,
     });
+
+    if (this.erManager && match.chain !== 'BASE') {
+      try {
+        await this.erManager.streamMove({
+          matchId: match.id,
+          ply: event.ply,
+          uci,
+          evalCp: analysis[0]?.scoreCp ?? 0,
+          transcriptHash: eventHash,
+        });
+        if (gameResult.result !== '*') {
+          await this.erManager.settleAndUndelegate({
+            matchId: match.id,
+            result: gameResult.result,
+          });
+        }
+      } catch (erErr) {
+        process.stderr.write(
+          `[MagicBlock ER] Stream error on ${match.id} ply=${event.ply}: ${erErr instanceof Error ? erErr.message : erErr}\n`,
+        );
+      }
+    }
+
+    return updated;
   }
 
   async timeout(match, whiteTimedOut) {
     const result = whiteTimedOut ? '0-1' : '1-0';
     const event = { type: 'GAME_COMPLETED', matchId: match.id, result, reason: 'Time forfeit' };
-    return this.repository.completeMatch({
+    const completed = await this.repository.completeMatch({
       matchId: match.id,
       result,
       terminationReason: 'Time forfeit',
       event,
       eventHash: nextTranscriptHash(match.transcript_hash, event),
     });
+    if (this.erManager && match.chain !== 'BASE') {
+      await this.erManager.settleAndUndelegate({ matchId: match.id, result }).catch(() => {});
+    }
+    return completed;
   }
 
   async complete(match, chess) {
     const { result, reason } = resultForGame(chess);
     if (result === '*') return match;
     const event = { type: 'GAME_COMPLETED', matchId: match.id, result, reason };
-    return this.repository.completeMatch({
+    const completed = await this.repository.completeMatch({
       matchId: match.id,
       result,
       terminationReason: reason,
       event,
       eventHash: nextTranscriptHash(match.transcript_hash, event),
     });
+    if (this.erManager && match.chain !== 'BASE') {
+      await this.erManager.settleAndUndelegate({ matchId: match.id, result }).catch(() => {});
+    }
+    return completed;
   }
 }
 

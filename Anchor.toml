@@ -8,16 +8,18 @@ skip-lint = false
 
 [programs.localnet]
 feras_market = "3UJi7D53Cbj5TLGbbxFCzqW9vE7Ji5N5KKEdbQMWFaFA"
+feras_er_arena = "PK9RAdP4YnPxoFgKHwf1bjio4bf8uhvLGeH8q7HarRE"
 
 [programs.devnet]
 feras_market = "3UJi7D53Cbj5TLGbbxFCzqW9vE7Ji5N5KKEdbQMWFaFA"
+feras_er_arena = "PK9RAdP4YnPxoFgKHwf1bjio4bf8uhvLGeH8q7HarRE"
 
 [provider]
 cluster = "Localnet"
 wallet = "~/.config/solana/id.json"
 
 [workspace]
-members = ["programs/feras_market"]
+members = ["programs/feras_market", "programs/feras_er_arena"]
 
 [scripts]
 test = "npm run test:program:client"

@@ -746,6 +746,54 @@ async function handle(request, response) {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
       return json(response, 200, await betaService.submitSwap(body));
     }
+    if (request.method === 'GET' && /^\/v1\/matches\/[^/]+\/er$/.test(url.pathname)) {
+      const matchId = decodeURIComponent(url.pathname.split('/')[3]);
+      const { MagicBlockErManager } = require('../backend/src/magicblock-er');
+      const erManager = new MagicBlockErManager();
+      const snapshot = await erManager.getLiveArenaSnapshot(matchId);
+      return json(response, 200, snapshot);
+    }
+    if (request.method === 'POST' && url.pathname === '/v1/er/predictions/transaction') {
+      const body = await readBody(request);
+      const matchId = String(body?.matchId || '').trim();
+      const predictor = String(body?.predictor || body?.owner || '').trim();
+      const outcomeKey = String(body?.outcome || '').toUpperCase();
+      const outcomeIndex = { WHITE: 0, DRAW: 1, BLACK: 2 }[outcomeKey];
+      const amountUsdc = Number(body?.amountUsdc || 0);
+      if (!matchId || !predictor || outcomeIndex === undefined || !Number.isFinite(amountUsdc) || amountUsdc <= 0) {
+        throw Object.assign(new Error('matchId, predictor, outcome (WHITE|DRAW|BLACK), and positive amountUsdc are required'), { status: 400 });
+      }
+      const {
+        buildPlaceInPlayPredictionInstruction,
+        DEFAULT_ER_RPC_URL,
+        DEFAULT_ER_VALIDATOR,
+      } = require('../backend/src/magicblock-er');
+      const stakeUnits = Math.round(amountUsdc * 1_000_000);
+      const clientNonce = BigInt(body?.clientNonce || Date.now());
+      const built = buildPlaceInPlayPredictionInstruction({
+        matchId,
+        predictor,
+        outcomeIndex,
+        stakeUnits,
+        clientNonce,
+      });
+      return json(response, 200, {
+        erRpcUrl: (process.env.FERAS_MAGICBLOCK_ER_RPC_URL || DEFAULT_ER_RPC_URL).trim(),
+        validator: (process.env.FERAS_MAGICBLOCK_VALIDATOR || DEFAULT_ER_VALIDATOR).trim(),
+        liveArenaAddress: built.liveArenaPda.toBase58(),
+        predictionAddress: built.predictionPda.toBase58(),
+        clientNonce: clientNonce.toString(),
+        instruction: {
+          programId: built.instruction.programId.toBase58(),
+          keys: built.instruction.keys.map((k) => ({
+            pubkey: k.pubkey.toBase58(),
+            isSigner: k.isSigner,
+            isWritable: k.isWritable,
+          })),
+          dataBase64: built.instruction.data.toString('base64'),
+        },
+      });
+    }
     if (request.method === 'POST' && url.pathname === '/v1/positions/settlement/transaction') {
       const body = await readBody(request);
       if (body?.chain === 'BASE') {
