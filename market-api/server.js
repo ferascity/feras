@@ -714,6 +714,13 @@ async function handle(request, response) {
       const transcript = await matchReadApi.transcript(matchPathId(url.pathname, '/transcript'));
       return transcript ? json(response, 200, transcript) : json(response, 404, { error: 'Match not found' });
     }
+    if (request.method === 'GET' && /^\/v1\/matches\/[^/]+\/er$/.test(url.pathname)) {
+      const matchId = decodeURIComponent(url.pathname.split('/')[3]);
+      const { MagicBlockErManager } = require('../backend/src/magicblock-er');
+      const erManager = new MagicBlockErManager();
+      const snapshot = await erManager.getLiveArenaSnapshot(matchId);
+      return json(response, 200, snapshot);
+    }
     if (matchReadApi && request.method === 'GET' && url.pathname.startsWith('/v1/matches/')) {
       const id = decodeURIComponent(url.pathname.slice('/v1/matches/'.length));
       const match = await matchReadApi.get(id);
@@ -745,13 +752,6 @@ async function handle(request, response) {
       for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
       return json(response, 200, await betaService.submitSwap(body));
-    }
-    if (request.method === 'GET' && /^\/v1\/matches\/[^/]+\/er$/.test(url.pathname)) {
-      const matchId = decodeURIComponent(url.pathname.split('/')[3]);
-      const { MagicBlockErManager } = require('../backend/src/magicblock-er');
-      const erManager = new MagicBlockErManager();
-      const snapshot = await erManager.getLiveArenaSnapshot(matchId);
-      return json(response, 200, snapshot);
     }
     if (request.method === 'POST' && url.pathname === '/v1/er/predictions/transaction') {
       const body = await readBody(request);
